@@ -119,3 +119,15 @@ Differences from the B0736 platform beyond the register map:
   platform does not expose.
 - `REG_STATUS` is last in the poll batch because its handler calls `publish_all_()` -
   the same constraint as `REG_FAULT` in the B0736 component.
+
+## Basement FCU 2 (2026-10-24)
+
+`olimpia-s3-standalone-2.yaml` - a second Waveshare ESP32-S3-RS485-CAN on a second
+basement coil, node `olimpia-s3-standalone-2`, "Basement FCU 2", 192.168.0.129. Identical
+to Basement FCU 1 apart from the names and IP, plus the `fan_running:` sensor (reg 9
+bit 15) that FCU 1's config predates. Each board has its own bus, so the coil is at
+address 1 on both. HA entity: `climate.basement_fcu_2_fan_coil` (ESPHome default).
+
+Bring-up checklist from the loft, in order: total silence with valid requests -> swap
+A/B; writes echoed but not kept -> reg 224 bit 2 (remote mode), write 0x80; fan blowing
+then stopping with a blinking water icon -> the delayed water interlock, not a fault.
