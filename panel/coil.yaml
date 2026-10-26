@@ -1,5 +1,5 @@
-# One fan coil as seen through Home Assistant. Included five times from
-# basement-panel.yaml under packages:, with vars i (0-4, the index into
+# One fan coil as seen through Home Assistant. Included once per coil from
+# basement-panel.yaml under packages:, with vars i (0-6, the index into
 # panel::coils() in panel_ui.h) and entity (the climate entity id).
 #
 # All internal: these mirror HA state, they must not be published back to HA
@@ -43,7 +43,7 @@ sensor:
       - script.execute: refresh_c${i}
 
 script:
-  # Repaints this coil's row, and the detail page too if it is showing this
+  # Repaints this coil's row, its basement card if it has one, and the detail page too if it is showing this
   # coil.
   - id: refresh_c${i}
     then:
@@ -55,6 +55,8 @@ script:
                                ? "set " + panel::temp(panel::num(c.target)) : std::string("");
           lv_label_set_text(id(c${i}_sp), sp.c_str());
           lv_obj_set_style_bg_color(id(c${i}_bar), lv_color_hex(panel::accent(c)), LV_PART_MAIN);
+          if (c.card != nullptr)
+            c.card();
       - if:
           condition:
             lambda: return id(sel) == ${i};

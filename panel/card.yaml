@@ -1,0 +1,68 @@
+# The logic behind one big card on the "basement" tile (panel/card_widget.yaml
+# is the card itself). Included under packages: for each coil that has a card,
+# with vars i (index into panel::coils()). Needs panel/coil.yaml for the same i.
+#
+# The card has its own setpoint debounce, separate from the detail page's, so
+# tapping + on one card and then on the other cannot mix the two coils up.
+globals:
+  - id: k${i}_setpoint
+    type: float
+    initial_value: "NAN"
+  - id: k${i}_editing
+    type: bool
+    initial_value: "false"
+
+script:
+  - id: k${i}_commit
+    mode: restart
+    then:
+      - delay: 2s
+      - homeassistant.action:
+          action: climate.set_temperature
+          data:
+            entity_id: !lambda return panel::coils()[${i}].entity;
+            temperature: !lambda return str_sprintf("%.1f", id(k${i}_setpoint));
+      - lambda: id(k${i}_editing) = false;
+
+  - id: k${i}_nudge
+    parameters:
+      delta: float
+    then:
+      - lambda: |-
+          const auto &c = panel::coils()[${i}];
+          float base = id(k${i}_editing) ? id(k${i}_setpoint) : panel::num(c.target);
+          if (std::isnan(base)) return;
+          id(k${i}_setpoint) = std::max(16.0f, std::min(28.0f, roundf((base + delta) * 2.0f) / 2.0f));
+          id(k${i}_editing) = true;
+          lv_label_set_text(id(k${i}_sp), panel::temp(id(k${i}_setpoint)).c_str());
+      - script.execute: k${i}_commit
+
+  # Repaints the card. Mode buttons are checked only by HA reporting the new
+  # state back, never by the tap itself.
+  - id: k${i}_refresh
+    then:
+      - lambda: |-
+          const auto &c = panel::coils()[${i}];
+          std::string m = panel::text(c.mode);
+          bool ok = panel::available(c);
+          uint32_t acc = panel::accent(c);
+
+          lv_obj_set_style_bg_color(id(k${i}_bar), lv_color_hex(acc), LV_PART_MAIN);
+          lv_label_set_text(id(k${i}_status), panel::status_line(c).c_str());
+          lv_obj_set_style_text_color(id(k${i}_status), lv_color_hex(acc), LV_PART_MAIN);
+          lv_label_set_text(id(k${i}_cur), panel::temp(panel::num(c.current)).c_str());
+          if (!id(k${i}_editing))
+            lv_label_set_text(id(k${i}_sp), panel::temp(panel::num(c.target)).c_str());
+          lv_obj_set_style_text_color(id(k${i}_sp),
+                                      lv_color_hex(ok && m != "off" ? 0xF2F4F7 : 0x6B7480), LV_PART_MAIN);
+
+          auto check = [](lv_obj_t *o, bool on) {
+            if (on) lv_obj_add_state(o, LV_STATE_CHECKED);
+            else lv_obj_remove_state(o, LV_STATE_CHECKED);
+          };
+          check(id(k${i}_m_cool), m == "cool");
+          check(id(k${i}_m_heat), m == "heat");
+          check(id(k${i}_m_fan), m == "fan_only");
+          check(id(k${i}_m_off), m == "off");
+          if (c.fan_only) lv_obj_remove_state(id(k${i}_m_fan), LV_STATE_DISABLED);
+          else lv_obj_add_state(id(k${i}_m_fan), LV_STATE_DISABLED);

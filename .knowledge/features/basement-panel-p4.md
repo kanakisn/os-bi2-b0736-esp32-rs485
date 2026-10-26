@@ -2,10 +2,12 @@
 
 **Status:** flashed and booting 2026-10-20 (WiFi up, touch responding). HA adoption,
 the fan-coil rows and the relay click are **not yet confirmed**.
-**Layout (2026-10-20):** header (title, clock) over a two-tile `tileview` - swipe
+**Layout (2026-10-26):** header (title, clock) over a three-tile `tileview` - swipe
 between **lights** (two tall tiles side by side: HA `light.basement_basement_lights_lights`
-and relay 1 "Basement Hall lights") and **fan coils** (six rows: living room, master, guest, first floor, loft,
-basement). Tapping a row opens `detail_page`. After 10 min idle it returns to the lights
+and relay 1 "Basement Hall lights"), **basement fan coils** (two big cards, Basement 1
+and Basement 2, with setpoint -/+ and the four modes right on the card) and **all fan
+coils** (seven rows: living room, master, guest, first floor, loft, basement 1,
+basement 2). Tapping a row, or a card's header, opens `detail_page`. After 10 min idle it returns to the lights
 tile and goes dark. The living room coil is `climate.olimpia_sniffer_fan_coils` - the
 T-CAN485 node from `olimpia.yaml`, still named `olimpia-sniffer`.
 **Config:** `basement-panel.yaml` + `panel_ui.h` + `panel/coil.yaml` + `panel/coil_row.yaml`.
@@ -28,7 +30,7 @@ Consequences:
 
 - HA must **allow the device to perform actions** (ESPHome integration -> device ->
   Configure). Without it every tap is dropped silently.
-- `panel_ui.h` hardcodes the five **entity ids**, which are ESPHome's defaults derived
+- `panel_ui.h` hardcodes the seven **entity ids**, which are ESPHome's defaults derived
   from `friendly_name` + climate `name` (e.g. "Master Bedroom FCU" + "Fan coils" ->
   `climate.master_bedroom_fcu_fan_coils`). Renaming an entity in HA breaks its row
   (shows "Offline").
@@ -37,10 +39,15 @@ Consequences:
 - Setpoint taps are debounced 2 s (`commit_setpoint`), because the B0736 keeps reg 231
   in EEPROM.
 
-Structure: `panel/coil.yaml` is included five times under `packages:` with
+Structure: `panel/coil.yaml` is included once per coil under `packages:` with
 `vars: {i, entity}`. It creates `c${i}_*` sensors and a `refresh_c${i}` script that
 repaints row `i`. `panel/coil_row.yaml` is `!include`d inside the LVGL widget list.
-The single detail page serves whichever coil is selected (`sel`) through
+The basement cards are `panel/card_widget.yaml` (widgets, ids `k${i}_*`) plus
+`panel/card.yaml` (package: their own setpoint debounce and `k${i}_refresh`). A coil's
+`refresh_c${i}` repaints its card through `Coil::card`, a function pointer bound in
+`on_boot` - only coils 4 and 6 have one. The cards keep a debounce separate from the
+detail page's, so + on one card then the other can't send one coil's setpoint to the
+other. The single detail page serves whichever coil is selected (`sel`) through
 `panel::coils()`, which `on_boot` (priority 600) fills with the sensor pointers.
 
 ## Board facts and the traps hit bringing it up

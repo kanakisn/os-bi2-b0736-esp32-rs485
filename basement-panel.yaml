@@ -55,6 +55,11 @@ esphome:
             c[4].current = id(c4_current); c[4].target = id(c4_target);
             c[5].mode = id(c5_mode); c[5].action = id(c5_action); c[5].fan = id(c5_fan);
             c[5].current = id(c5_current); c[5].target = id(c5_target);
+            c[6].mode = id(c6_mode); c[6].action = id(c6_action); c[6].fan = id(c6_fan);
+            c[6].current = id(c6_current); c[6].target = id(c6_target);
+            // The two basement coils also have a card on the basement tile.
+            c[4].card = []() { id(k4_refresh)->execute(); };
+            c[6].card = []() { id(k6_refresh)->execute(); };
 
 esp32:
   variant: esp32p4
@@ -137,6 +142,10 @@ packages:
   c3: !include { file: panel/coil.yaml, vars: { i: 3, entity: climate.loft_fcu_fan_coil } }
   c4: !include { file: panel/coil.yaml, vars: { i: 4, entity: climate.basement_fcu_1_fan_coil } }
   c5: !include { file: panel/coil.yaml, vars: { i: 5, entity: climate.olimpia_sniffer_fan_coils } }
+  c6: !include { file: panel/coil.yaml, vars: { i: 6, entity: climate.basement_fcu_2_fan_coil } }
+  # Cards on the basement tile, for the two basement coils.
+  k4: !include { file: panel/card.yaml, vars: { i: 4 } }
+  k6: !include { file: panel/card.yaml, vars: { i: 6 } }
 
 # ---- The basement lights, a Home Assistant light ----
 # Mirrored like the coils: the state comes from HA, a tap sends light.toggle.
@@ -254,6 +263,11 @@ font:
     file: { type: gfonts, family: Inter, weight: 500 }
     size: 36
     glyphs: "0123456789.-°"
+  # The setpoint on the basement cards.
+  - id: font_card_sp
+    file: { type: gfonts, family: Inter, weight: 600 }
+    size: 56
+    glyphs: "0123456789.-°"
   - id: font_icons_l
     file: &mdi
       type: web
@@ -285,6 +299,13 @@ font:
       - "\U000F004D"   # arrow-left
       - "\U000F0142"   # chevron-right
       - "\U000F0F55"   # home-thermometer-outline
+      # The basement cards' buttons.
+      - "\U000F0717"   # snowflake
+      - "\U000F0238"   # fire
+      - "\U000F0210"   # fan
+      - "\U000F0425"   # power
+      - "\U000F0374"   # minus
+      - "\U000F0415"   # plus
 
 # ---- Setpoint edits are debounced ----
 # The B0736 units keep their setpoint in EEPROM (reg 231 >= 200), so five taps
@@ -404,6 +425,18 @@ script:
             entity_id: !lambda return panel::coils()[id(sel)].entity;
             hvac_mode: !lambda return mode;
 
+  # set_mode for a given coil, not the selected one - the basement cards.
+  - id: set_mode_of
+    parameters:
+      idx: int
+      mode: std::string
+    then:
+      - homeassistant.action:
+          action: climate.set_hvac_mode
+          data:
+            entity_id: !lambda return panel::coils()[idx].entity;
+            hvac_mode: !lambda return mode;
+
   - id: set_fan
     parameters:
       fan: std::string
@@ -454,7 +487,9 @@ script:
 # ---- The screens (720 x 720) ----
 #   main_page    header + clock over a tileview: swipe between
 #                  tile 1 lights (HA basement lights, relay 1 hall lights)
-#                  tile 2 one row per fan coil -> tap opens detail_page
+#                  tile 2 the two basement coils as big cards, controlled in
+#                         place (setpoint, mode); header -> detail_page
+#                  tile 3 one row per fan coil -> tap opens detail_page
 #   detail_page  one coil: setpoint with -/+, mode tiles, fan tiles
 lvgl:
   displays: lcd
@@ -556,7 +591,7 @@ lvgl:
             text_font: montserrat_20
             text_color: 0xC9D1DA
 
-        # Swipe left/right between the two tiles. The header above stays put.
+        # Swipe left/right between the three tiles. The header above stays put.
         - tileview:
             id: tiles
             x: 0
@@ -653,11 +688,12 @@ lvgl:
                             id: lbl_light_state
                             text: "Off"
                             text_font: montserrat_22
-                  - obj: { styles: dot_on, align: BOTTOM_MID, x: -10, y: -14 }
-                  - obj: { styles: dot_off, align: BOTTOM_MID, x: 10, y: -14 }
+                  - obj: { styles: dot_on, align: BOTTOM_MID, x: -20, y: -14 }
+                  - obj: { styles: dot_off, align: BOTTOM_MID, x: 0, y: -14 }
+                  - obj: { styles: dot_off, align: BOTTOM_MID, x: 20, y: -14 }
 
-              # ================= tile 2: fan coils =================
-              - id: tile_coils
+              # ================= tile 2: the basement coils =================
+              - id: tile_basement
                 row: 0
                 column: 1
                 dir: HOR
@@ -665,16 +701,35 @@ lvgl:
                   - label:
                       x: 28
                       y: 8
-                      text: "FAN COILS"
+                      text: "BASEMENT FAN COILS"
+                      styles: caption
+                  - !include { file: panel/card_widget.yaml, vars: { i: 4, label: "Basement 1", y: 36 } }
+                  - !include { file: panel/card_widget.yaml, vars: { i: 6, label: "Basement 2", y: 328 } }
+                  - obj: { styles: dot_off, align: BOTTOM_MID, x: -20, y: -14 }
+                  - obj: { styles: dot_on, align: BOTTOM_MID, x: 0, y: -14 }
+                  - obj: { styles: dot_off, align: BOTTOM_MID, x: 20, y: -14 }
+
+              # ================= tile 3: all fan coils =================
+              - id: tile_coils
+                row: 0
+                column: 2
+                dir: HOR
+                widgets:
+                  - label:
+                      x: 28
+                      y: 8
+                      text: "ALL FAN COILS"
                       styles: caption
                   - !include { file: panel/coil_row.yaml, vars: { i: 5, label: "Living room", y: 36 } }
-                  - !include { file: panel/coil_row.yaml, vars: { i: 0, label: "Master bedroom", y: 132 } }
-                  - !include { file: panel/coil_row.yaml, vars: { i: 1, label: "Guest room", y: 228 } }
-                  - !include { file: panel/coil_row.yaml, vars: { i: 2, label: "First floor", y: 324 } }
-                  - !include { file: panel/coil_row.yaml, vars: { i: 3, label: "Loft", y: 420 } }
-                  - !include { file: panel/coil_row.yaml, vars: { i: 4, label: "Basement", y: 516 } }
-                  - obj: { styles: dot_off, align: BOTTOM_MID, x: -10, y: -14 }
-                  - obj: { styles: dot_on, align: BOTTOM_MID, x: 10, y: -14 }
+                  - !include { file: panel/coil_row.yaml, vars: { i: 0, label: "Master bedroom", y: 118 } }
+                  - !include { file: panel/coil_row.yaml, vars: { i: 1, label: "Guest room", y: 200 } }
+                  - !include { file: panel/coil_row.yaml, vars: { i: 2, label: "First floor", y: 282 } }
+                  - !include { file: panel/coil_row.yaml, vars: { i: 3, label: "Loft", y: 364 } }
+                  - !include { file: panel/coil_row.yaml, vars: { i: 4, label: "Basement 1", y: 446 } }
+                  - !include { file: panel/coil_row.yaml, vars: { i: 6, label: "Basement 2", y: 528 } }
+                  - obj: { styles: dot_off, align: BOTTOM_MID, x: -20, y: -14 }
+                  - obj: { styles: dot_off, align: BOTTOM_MID, x: 0, y: -14 }
+                  - obj: { styles: dot_on, align: BOTTOM_MID, x: 20, y: -14 }
 
     # ======================= one coil =======================
     - id: detail_page

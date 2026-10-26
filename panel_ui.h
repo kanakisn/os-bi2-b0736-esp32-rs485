@@ -25,9 +25,12 @@ struct Coil {
   esphome::text_sensor::TextSensor *fan = nullptr;     // attribute fan_mode
   esphome::sensor::Sensor *current = nullptr;          // attribute current_temperature
   esphome::sensor::Sensor *target = nullptr;           // attribute temperature
+  // Repaints this coil's card on the basement tile, if it has one (bound in
+  // on_boot). Called from refresh_c<i> after the list row is repainted.
+  void (*card)() = nullptr;
 };
 
-static const int N = 6;
+static const int N = 7;
 
 inline std::array<Coil, N> &coils() {
   static std::array<Coil, N> c{{
@@ -35,10 +38,11 @@ inline std::array<Coil, N> &coils() {
       {"climate.guest_room_fcu_fan_coils", "Guest room", false},
       {"climate.first_floor_fcu_fan_coils", "First floor", false},
       {"climate.loft_fcu_fan_coil", "Loft", true},
-      {"climate.basement_fcu_1_fan_coil", "Basement", true},
+      {"climate.basement_fcu_1_fan_coil", "Basement 1", true},
       // The T-CAN485 board (olimpia.yaml, not on this branch). Its node is
       // still named olimpia-sniffer - a copy-paste leftover - hence the id.
       {"climate.olimpia_sniffer_fan_coils", "Living room", false},
+      {"climate.basement_fcu_2_fan_coil", "Basement 2", true},
   }};
   return c;
 }

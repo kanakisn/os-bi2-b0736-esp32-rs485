@@ -1,0 +1,190 @@
+# One big card on the "basement" tile: the coil controlled in place - setpoint
+# -/+ and the four modes - without opening the detail page. Tapping the header
+# opens the detail page for the fan speed. vars: i (index), label, y.
+# Its logic (debounce, repaint) is panel/card.yaml.
+obj:
+  id: k${i}_card
+  x: 24
+  y: ${y}
+  width: 672
+  height: 280
+  radius: 24
+  bg_color: 0x151A21
+  border_width: 0
+  pad_all: 0
+  scrollable: false
+  widgets:
+    # Mode accent on the left edge.
+    - obj:
+        id: k${i}_bar
+        x: 0
+        y: 0
+        width: 8
+        height: 280
+        radius: 0
+        border_width: 0
+        bg_color: 0x6B7480
+
+    # -- header: name, status, room temperature. Opens the detail page. --
+    - button:
+        x: 8
+        y: 0
+        width: 664
+        height: 96
+        radius: 0
+        bg_opa: TRANSP
+        pad_all: 0
+        pressed:
+          bg_color: 0x1F2630
+          bg_opa: COVER
+        widgets:
+          - label:
+              x: 20
+              y: 14
+              text: "${label}"
+              text_font: montserrat_28
+              text_color: 0xF2F4F7
+          - label:
+              id: k${i}_status
+              x: 20
+              y: 54
+              text: "Waiting for Home Assistant"
+              text_font: montserrat_16
+              text_color: 0x7D8794
+          - label:
+              id: k${i}_cur
+              align: RIGHT_MID
+              x: -56
+              text: "--.-°"
+              text_font: font_row
+              text_color: 0xF2F4F7
+          - label:
+              align: RIGHT_MID
+              x: -16
+              text: "\U000F0142"
+              text_font: font_icons_s
+              text_color: 0x4A525E
+        on_click:
+          - lambda: |-
+              id(sel) = ${i};
+              id(editing_setpoint) = false;
+          - script.execute: refresh_detail
+          - lvgl.page.show:
+              id: detail_page
+              animation: MOVE_LEFT
+              time: 200ms
+
+    # -- setpoint: - value + --
+    - button:
+        x: 24
+        y: 104
+        width: 104
+        height: 72
+        radius: 18
+        widgets:
+          - label: { align: CENTER, text: "\U000F0374", text_font: font_icons_s }
+        on_click:
+          - script.execute:
+              id: k${i}_nudge
+              delta: -0.5
+    - label:
+        id: k${i}_sp
+        align: TOP_MID
+        y: 104
+        text: "--.-°"
+        text_font: font_card_sp
+    - button:
+        align: TOP_RIGHT
+        x: -24
+        y: 104
+        width: 104
+        height: 72
+        radius: 18
+        widgets:
+          - label: { align: CENTER, text: "\U000F0415", text_font: font_icons_s }
+        on_click:
+          - script.execute:
+              id: k${i}_nudge
+              delta: 0.5
+
+    # -- mode --
+    - obj:
+        x: 24
+        y: 192
+        width: 624
+        height: 72
+        bg_opa: TRANSP
+        border_width: 0
+        pad_all: 0
+        scrollable: false
+        layout:
+          type: GRID
+          grid_columns: [FR(1), FR(1), FR(1), FR(1)]
+          grid_rows: [FR(1)]
+          pad_column: 12
+        widgets:
+          - button:
+              id: k${i}_m_cool
+              layout: &card_mode_layout { type: FLEX, flex_flow: ROW, flex_align_main: CENTER, flex_align_cross: CENTER, flex_align_track: CENTER, pad_column: 8 }
+              checked: { bg_color: 0x2F9BFF }
+              grid_cell_column_pos: 0
+              grid_cell_row_pos: 0
+              grid_cell_x_align: STRETCH
+              grid_cell_y_align: STRETCH
+              widgets:
+                - label: { text: "\U000F0717", text_font: font_icons_s }
+                - label: { text: "Cool", text_font: montserrat_20 }
+              on_click:
+                - script.execute:
+                    id: set_mode_of
+                    idx: ${i}
+                    mode: "cool"
+          - button:
+              id: k${i}_m_heat
+              layout: *card_mode_layout
+              checked: { bg_color: 0xFF7043 }
+              grid_cell_column_pos: 1
+              grid_cell_row_pos: 0
+              grid_cell_x_align: STRETCH
+              grid_cell_y_align: STRETCH
+              widgets:
+                - label: { text: "\U000F0238", text_font: font_icons_s }
+                - label: { text: "Heat", text_font: montserrat_20 }
+              on_click:
+                - script.execute:
+                    id: set_mode_of
+                    idx: ${i}
+                    mode: "heat"
+          - button:
+              id: k${i}_m_fan
+              layout: *card_mode_layout
+              checked: { bg_color: 0x26C6A6 }
+              grid_cell_column_pos: 2
+              grid_cell_row_pos: 0
+              grid_cell_x_align: STRETCH
+              grid_cell_y_align: STRETCH
+              widgets:
+                - label: { text: "\U000F0210", text_font: font_icons_s }
+                - label: { text: "Fan", text_font: montserrat_20 }
+              on_click:
+                - script.execute:
+                    id: set_mode_of
+                    idx: ${i}
+                    mode: "fan_only"
+          - button:
+              id: k${i}_m_off
+              layout: *card_mode_layout
+              # Red, matching panel::COLOR_OFF.
+              checked: { bg_color: 0xE53935 }
+              grid_cell_column_pos: 3
+              grid_cell_row_pos: 0
+              grid_cell_x_align: STRETCH
+              grid_cell_y_align: STRETCH
+              widgets:
+                - label: { text: "\U000F0425", text_font: font_icons_s }
+                - label: { text: "Off", text_font: montserrat_20 }
+              on_click:
+                - script.execute:
+                    id: set_mode_of
+                    idx: ${i}
+                    mode: "off"
