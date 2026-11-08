@@ -60,6 +60,13 @@ esphome:
             // The two basement coils also have a card on the basement tile.
             c[4].card = []() { id(k4_refresh)->execute(); };
             c[6].card = []() { id(k6_refresh)->execute(); };
+            c[0].refresh = []() { id(refresh_c0)->execute(); };
+            c[1].refresh = []() { id(refresh_c1)->execute(); };
+            c[2].refresh = []() { id(refresh_c2)->execute(); };
+            c[3].refresh = []() { id(refresh_c3)->execute(); };
+            c[4].refresh = []() { id(refresh_c4)->execute(); };
+            c[5].refresh = []() { id(refresh_c5)->execute(); };
+            c[6].refresh = []() { id(refresh_c6)->execute(); };
 
 esp32:
   variant: esp32p4
@@ -254,20 +261,46 @@ touchscreen:
             - script.execute: wake_screen
 
 # ---- Fonts ----
+# Option C (2026-11-08): Inter for text, Space Grotesk for the numbers. Text
+# fonts take ESPHome's default glyph set (GF_Latin_Kernel), which has the
+# "°" and "·" the built-in Montserrat lacked.
 font:
-  - id: font_setpoint
-    file: { type: gfonts, family: Inter, weight: 600 }
-    size: 120
-    glyphs: "0123456789.-°"
-  - id: font_row
+  - id: inter_13
     file: { type: gfonts, family: Inter, weight: 500 }
-    size: 36
-    glyphs: "0123456789.-°"
-  # The setpoint on the basement cards.
-  - id: font_card_sp
+    size: 13
+  - id: inter_15
+    file: { type: gfonts, family: Inter, weight: 400 }
+    size: 15
+  - id: inter_16
+    file: { type: gfonts, family: Inter, weight: 400 }
+    size: 16
+  - id: inter_20
+    file: { type: gfonts, family: Inter, weight: 500 }
+    size: 20
+  - id: inter_22
     file: { type: gfonts, family: Inter, weight: 600 }
+    size: 22
+  - id: inter_28
+    file: { type: gfonts, family: Inter, weight: 600 }
+    size: 28
+  # The setpoint inside the detail page's ring.
+  - id: font_ring_xl
+    file: { type: gfonts, family: Space Grotesk, weight: 500 }
+    size: 88
+    glyphs: "0123456789.-°"
+  # The setpoint inside a basement card's ring.
+  - id: font_ring_sp
+    file: { type: gfonts, family: Space Grotesk, weight: 500 }
     size: 56
     glyphs: "0123456789.-°"
+  - id: font_row
+    file: { type: gfonts, family: Space Grotesk, weight: 500 }
+    size: 34
+    glyphs: "0123456789.-°"
+  - id: font_clock
+    file: { type: gfonts, family: Space Grotesk, weight: 500 }
+    size: 28
+    glyphs: "0123456789:"
   - id: font_icons_l
     file: &mdi
       type: web
@@ -299,13 +332,28 @@ font:
       - "\U000F004D"   # arrow-left
       - "\U000F0142"   # chevron-right
       - "\U000F0F55"   # home-thermometer-outline
-      # The basement cards' buttons.
+  # Round mode buttons and -/+ (cards and the detail page).
+  - id: font_icons_m
+    file: *mdi
+    size: 26
+    glyphs:
       - "\U000F0717"   # snowflake
       - "\U000F0238"   # fire
       - "\U000F0210"   # fan
       - "\U000F0425"   # power
       - "\U000F0374"   # minus
       - "\U000F0415"   # plus
+
+# A command not confirmed in time is dropped and shows "No response"; this
+# also clears that notice again. See panel::expire.
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          uint32_t now = millis();
+          for (auto &c : panel::coils())
+            if (panel::expire(c, now) && c.refresh != nullptr)
+              c.refresh();
 
 # ---- Setpoint edits are debounced ----
 # The B0736 units keep their setpoint in EEPROM (reg 231 >= 200), so five taps
@@ -360,7 +408,7 @@ script:
           id: lbl_clock
           text: !lambda |-
             auto now = id(ha_time).now();
-            return now.is_valid() ? now.strftime("%a %d %b   %H:%M") : std::string("");
+            return now.is_valid() ? now.strftime("%H:%M") : std::string("");
 
   - id: refresh_light
     then:
@@ -389,16 +437,27 @@ script:
           const char *txt = on ? "On" : (st == "off" ? "Off" : "Unavailable");
           lv_label_set_text(id(lbl_ha_lights_state), txt);
 
+  # ---- Commands: one in flight per coil ----
+  # Each command first marks itself pending on the coil (panel::begin_*), which
+  # refuses while another is in flight - the controls are greyed out then
+  # anyway. HA reporting the new state clears it (panel::settle); no answer in
+  # 10 s shows "No response" (the interval below).
   - id: commit_setpoint
     mode: restart
     then:
       - delay: 2s
-      - homeassistant.action:
-          action: climate.set_temperature
-          data:
-            entity_id: !lambda return panel::coils()[id(sel)].entity;
-            temperature: !lambda return str_sprintf("%.1f", id(ui_setpoint));
-      - lambda: id(editing_setpoint) = false;
+      - if:
+          condition:
+            lambda: return panel::begin_setpoint(panel::coils()[id(sel)], id(ui_setpoint));
+          then:
+            - homeassistant.action:
+                action: climate.set_temperature
+                data:
+                  entity_id: !lambda return panel::coils()[id(sel)].entity;
+                  temperature: !lambda return str_sprintf("%.1f", id(ui_setpoint));
+      - lambda: |-
+          id(editing_setpoint) = false;
+          panel::coils()[id(sel)].refresh();
 
   - id: nudge_setpoint
     parameters:
@@ -406,6 +465,7 @@ script:
     then:
       - lambda: |-
           const auto &c = panel::coils()[id(sel)];
+          if (panel::busy(c)) return;  // locked: a command is in flight
           float base = id(editing_setpoint) ? id(ui_setpoint) : panel::num(c.target);
           if (std::isnan(base)) return;
           // 16-28 covers both coil types: the B0736 clamps to 16-28, the
@@ -413,17 +473,18 @@ script:
           id(ui_setpoint) = std::max(16.0f, std::min(28.0f, roundf((base + delta) * 2.0f) / 2.0f));
           id(editing_setpoint) = true;
           lv_label_set_text(id(lbl_setpoint), panel::temp(id(ui_setpoint)).c_str());
+          lv_obj_set_style_text_color(id(lbl_setpoint), lv_color_hex(0xF2F4F7), LV_PART_MAIN);
+          panel::ring(id(det_arc), c, id(ui_setpoint));
       - script.execute: commit_setpoint
 
   - id: set_mode
     parameters:
       mode: std::string
     then:
-      - homeassistant.action:
-          action: climate.set_hvac_mode
-          data:
-            entity_id: !lambda return panel::coils()[id(sel)].entity;
-            hvac_mode: !lambda return mode;
+      - script.execute:
+          id: set_mode_of
+          idx: !lambda return id(sel);
+          mode: !lambda return mode;
 
   # set_mode for a given coil, not the selected one - the basement cards.
   - id: set_mode_of
@@ -431,21 +492,42 @@ script:
       idx: int
       mode: std::string
     then:
-      - homeassistant.action:
-          action: climate.set_hvac_mode
-          data:
-            entity_id: !lambda return panel::coils()[idx].entity;
-            hvac_mode: !lambda return mode;
+      - if:
+          condition:
+            lambda: return panel::begin_mode(panel::coils()[idx], mode);
+          then:
+            - lambda: panel::coils()[idx].refresh();
+            - homeassistant.action:
+                action: climate.set_hvac_mode
+                data:
+                  entity_id: !lambda return panel::coils()[idx].entity;
+                  hvac_mode: !lambda return mode;
 
   - id: set_fan
     parameters:
       fan: std::string
     then:
-      - homeassistant.action:
-          action: climate.set_fan_mode
-          data:
-            entity_id: !lambda return panel::coils()[id(sel)].entity;
-            fan_mode: !lambda return fan;
+      - script.execute:
+          id: set_fan_of
+          idx: !lambda return id(sel);
+          fan: !lambda return fan;
+
+  # set_fan for a given coil - the basement cards.
+  - id: set_fan_of
+    parameters:
+      idx: int
+      fan: std::string
+    then:
+      - if:
+          condition:
+            lambda: return panel::begin_fan(panel::coils()[idx], fan);
+          then:
+            - lambda: panel::coils()[idx].refresh();
+            - homeassistant.action:
+                action: climate.set_fan_mode
+                data:
+                  entity_id: !lambda return panel::coils()[idx].entity;
+                  fan_mode: !lambda return fan;
 
   # Repaints the detail page from the selected coil. Tiles are never checked by
   # the tap itself - only by HA reporting the new state back.
@@ -453,44 +535,43 @@ script:
     then:
       - lambda: |-
           const auto &c = panel::coils()[id(sel)];
-          std::string m = panel::text(c.mode);
-          std::string f = panel::text(c.fan);
-          bool ok = panel::available(c);
           uint32_t acc = panel::accent(c);
 
           lv_label_set_text(id(lbl_title), c.label);
           lv_label_set_text(id(lbl_detail_status), panel::status_line(c).c_str());
-          lv_obj_set_style_text_color(id(lbl_detail_status), lv_color_hex(acc), LV_PART_MAIN);
-          lv_label_set_text(id(lbl_room), panel::temp(panel::num(c.current)).c_str());
-          if (!id(editing_setpoint))
-            lv_label_set_text(id(lbl_setpoint), panel::temp(panel::num(c.target)).c_str());
-          lv_obj_set_style_text_color(id(lbl_setpoint),
-                                      lv_color_hex(ok && m != "off" ? 0xF2F4F7 : 0x6B7480), LV_PART_MAIN);
+          panel::spinner(id(spin_detail), c);
+          lv_obj_set_style_text_color(id(lbl_detail_status), lv_color_hex(panel::status_color(c, acc)),
+                                      LV_PART_MAIN);
+          lv_label_set_text(id(lbl_room), panel::room_line(c).c_str());
+          if (!id(editing_setpoint)) {
+            lv_label_set_text(id(lbl_setpoint), panel::temp(panel::shown_setpoint(c)).c_str());
+            lv_obj_set_style_text_color(id(lbl_setpoint), lv_color_hex(panel::setpoint_color(c)), LV_PART_MAIN);
+            panel::ring(id(det_arc), c, panel::shown_setpoint(c));
+          } else {
+            panel::ring(id(det_arc), c, id(ui_setpoint));
+          }
 
-          auto check = [](lv_obj_t *o, bool on) {
-            if (on) lv_obj_add_state(o, LV_STATE_CHECKED);
-            else lv_obj_remove_state(o, LV_STATE_CHECKED);
-          };
-          check(id(btn_m_off), m == "off");
-          check(id(btn_m_cool), m == "cool");
-          check(id(btn_m_heat), m == "heat");
-          check(id(btn_m_fan), m == "fan_only");
-          check(id(btn_f_auto), f == "auto");
-          check(id(btn_f_night), f == "quiet");
-          check(id(btn_f_min), f == "low");
-          check(id(btn_f_max), f == "high");
-
-          // The B0736 coils have no fan-only mode - grey the tile out there.
-          if (c.fan_only) lv_obj_remove_state(id(btn_m_fan), LV_STATE_DISABLED);
-          else lv_obj_add_state(id(btn_m_fan), LV_STATE_DISABLED);
+          // Checked = the coil's real state; greyed = locked while a command
+          // is in flight (the spinner by the status line runs meanwhile). The B0736 coils
+          // have no fan-only mode, so that tile is always greyed there.
+          panel::mode_btn(id(btn_m_off), c, "off");
+          panel::mode_btn(id(btn_m_cool), c, "cool");
+          panel::mode_btn(id(btn_m_heat), c, "heat");
+          panel::mode_btn(id(btn_m_fan), c, "fan_only", c.fan_only);
+          panel::fan_btn(id(btn_f_auto), c, "auto");
+          panel::fan_btn(id(btn_f_night), c, "quiet");
+          panel::fan_btn(id(btn_f_min), c, "low");
+          panel::fan_btn(id(btn_f_max), c, "high");
+          panel::lock_btn(id(btn_sp_minus), panel::busy(c));
+          panel::lock_btn(id(btn_sp_plus), panel::busy(c));
 
 # ---- The screens (720 x 720) ----
 #   main_page    header + clock over a tileview: swipe between
 #                  tile 1 lights (HA basement lights, relay 1 hall lights)
-#                  tile 2 the two basement coils as big cards, controlled in
-#                         place (setpoint, mode); header -> detail_page
+#                  tile 2 the two basement coils as ring cards, controlled in
+#                         place (setpoint, mode, fan); name -> detail_page
 #                  tile 3 one row per fan coil -> tap opens detail_page
-#   detail_page  one coil: setpoint with -/+, mode tiles, fan tiles
+#   detail_page  one coil: setpoint ring with -/+, round mode buttons, fan strip
 lvgl:
   displays: lcd
   touchscreens: touch
@@ -519,13 +600,13 @@ lvgl:
     label:
       text_color: 0xF2F4F7
     button:
-      bg_color: 0x1C222B
+      bg_color: 0x1E232B
       text_color: 0xC9D1DA
       radius: 18
       border_width: 0
       shadow_width: 0
       pressed:
-        bg_color: 0x2A323D
+        bg_color: 0x2A3038
       checked:
         text_color: 0xFFFFFF
       disabled:
@@ -547,8 +628,8 @@ lvgl:
             - script.execute: wake_screen
   style_definitions:
     - id: caption
-      text_font: montserrat_16
-      text_color: 0x7D8794
+      text_font: inter_13
+      text_color: 0x8A94A3
       text_letter_space: 2
     - id: tile
       pad_all: 6
@@ -564,16 +645,28 @@ lvgl:
       height: 10
       radius: 5
       border_width: 0
-      bg_color: 0x3A424D
+      bg_color: 0x2A3038
     - id: round_btn
       radius: 70
-      bg_color: 0x1C222B
+      bg_color: 0x1E232B
       text_font: font_icons_l
       text_color: 0xF2F4F7
+    # Option C: round icon-only mode buttons, and the fan-speed pills.
+    - id: mode_round
+      width: 60
+      height: 60
+      radius: 30
+      bg_color: 0x1E232B
+      text_color: 0xAEB6C1
+    - id: fan_pill
+      radius: 22
+      bg_opa: TRANSP
+      text_font: inter_15
+      text_color: 0xAEB6C1
   pages:
     # ======================= main =======================
     - id: main_page
-      bg_color: 0x0B0E13
+      bg_color: 0x08090B
       bg_opa: COVER
       scrollable: false
       widgets:
@@ -581,14 +674,14 @@ lvgl:
             x: 24
             y: 22
             text: "Basement"
-            text_font: montserrat_28
+            text_font: inter_28
         - label:
             id: lbl_clock
             align: TOP_RIGHT
             x: -24
             y: 28
             text: ""
-            text_font: montserrat_20
+            text_font: font_clock
             text_color: 0xC9D1DA
 
         # Swipe left/right between the three tiles. The header above stays put.
@@ -622,10 +715,10 @@ lvgl:
                       width: 324
                       height: 540
                       radius: 32
-                      bg_color: 0x151A21
+                      bg_color: 0x121418
                       checked:
                         bg_color: 0xF2B233
-                        text_color: 0x0B0E13
+                        text_color: 0x08090B
                       layout:
                         type: FLEX
                         flex_flow: COLUMN
@@ -648,11 +741,11 @@ lvgl:
                             long_mode: WRAP
                             text_align: CENTER
                             text: "Basement lights"
-                            text_font: montserrat_28
+                            text_font: inter_28
                         - label:
                             id: lbl_ha_lights_state
                             text: "Waiting for HA"
-                            text_font: montserrat_22
+                            text_font: inter_22
                   - button:
                       id: btn_light
                       x: 372
@@ -660,10 +753,10 @@ lvgl:
                       width: 324
                       height: 540
                       radius: 32
-                      bg_color: 0x151A21
+                      bg_color: 0x121418
                       checked:
                         bg_color: 0xF2B233
-                        text_color: 0x0B0E13
+                        text_color: 0x08090B
                       layout:
                         type: FLEX
                         flex_flow: COLUMN
@@ -683,28 +776,24 @@ lvgl:
                             long_mode: WRAP
                             text_align: CENTER
                             text: "Basement Hall lights"
-                            text_font: montserrat_28
+                            text_font: inter_28
                         - label:
                             id: lbl_light_state
                             text: "Off"
-                            text_font: montserrat_22
+                            text_font: inter_22
                   - obj: { styles: dot_on, align: BOTTOM_MID, x: -20, y: -14 }
                   - obj: { styles: dot_off, align: BOTTOM_MID, x: 0, y: -14 }
                   - obj: { styles: dot_off, align: BOTTOM_MID, x: 20, y: -14 }
 
               # ================= tile 2: the basement coils =================
+              # Option C: one ring card per coil, side by side.
               - id: tile_basement
                 row: 0
                 column: 1
                 dir: HOR
                 widgets:
-                  - label:
-                      x: 28
-                      y: 8
-                      text: "BASEMENT FAN COILS"
-                      styles: caption
-                  - !include { file: panel/card_widget.yaml, vars: { i: 4, label: "Basement 1", y: 36 } }
-                  - !include { file: panel/card_widget.yaml, vars: { i: 6, label: "Basement 2", y: 328 } }
+                  - !include { file: panel/card_widget.yaml, vars: { i: 4, label: "Basement 1", x: 24 } }
+                  - !include { file: panel/card_widget.yaml, vars: { i: 6, label: "Basement 2", x: 368 } }
                   - obj: { styles: dot_off, align: BOTTOM_MID, x: -20, y: -14 }
                   - obj: { styles: dot_on, align: BOTTOM_MID, x: 0, y: -14 }
                   - obj: { styles: dot_off, align: BOTTOM_MID, x: 20, y: -14 }
@@ -732,8 +821,10 @@ lvgl:
                   - obj: { styles: dot_on, align: BOTTOM_MID, x: 20, y: -14 }
 
     # ======================= one coil =======================
+    # Option C ("Rings"): the setpoint ring with -/+ at its foot, round mode
+    # buttons, a fan-speed strip. Serves whichever coil `sel` names.
     - id: detail_page
-      bg_color: 0x0B0E13
+      bg_color: 0x08090B
       bg_opa: COVER
       scrollable: false
       widgets:
@@ -742,7 +833,7 @@ lvgl:
             y: 16
             width: 72
             height: 60
-            radius: 16
+            radius: 20
             widgets:
               - label:
                   align: CENTER
@@ -756,89 +847,116 @@ lvgl:
         - label:
             id: lbl_title
             x: 104
-            y: 22
+            y: 18
             text: ""
-            text_font: montserrat_28
+            text_font: inter_28
         - label:
             id: lbl_detail_status
             x: 104
-            y: 58
+            y: 56
             text: ""
-            text_font: montserrat_16
-
-        # -- room temperature, top right. Icon and number share one flex row so
-        #    a wide reading ("25.3°") pushes the icon left instead of under it.
-        - obj:
-            align: TOP_RIGHT
-            x: -24
-            y: 24
-            width: SIZE_CONTENT
-            height: SIZE_CONTENT
+            text_font: inter_15
+        - spinner:
+            id: spin_detail
+            x: 104
+            y: 56
+            width: 20
+            height: 20
+            spin_time: 1s
+            hidden: true
             bg_opa: TRANSP
-            border_width: 0
-            pad_all: 0
-            scrollable: false
-            layout:
-              type: FLEX
-              flex_flow: ROW
-              flex_align_cross: CENTER
-              pad_column: 8
-            widgets:
-              - label:
-                  text: "\U000F0F55"
-                  text_font: font_icons_s
-                  text_color: 0x7D8794
-              - label:
-                  id: lbl_room
-                  text: "--.-°"
-                  text_font: montserrat_28
-                  text_color: 0xC9D1DA
+            arc_width: 3
+            arc_color: 0x2A3038
+            indicator:
+              arc_width: 3
+              arc_color: 0xF2B233
 
-        # -- setpoint --
-        - label:
+        # -- the ring: display only, -/+ set it --
+        - arc:
+            id: det_arc
             align: TOP_MID
-            y: 120
+            y: 92
+            width: 340
+            height: 340
+            min_value: 32
+            max_value: 56
+            value: 44
+            rotation: 135
+            start_angle: 0
+            end_angle: 270
+            adjustable: false
+            clickable: false
+            arc_width: 20
+            arc_color: 0x1E232B
+            arc_rounded: true
+            indicator:
+              arc_width: 20
+              arc_color: 0x3A424D
+              arc_rounded: true
+            knob:
+              bg_color: 0x6B7480
+              pad_all: 5
+              border_width: 5
+              border_color: 0x08090B
+        - label:
+            align_to:
+              id: det_arc
+              align: CENTER
+              y: -72
             text: "SET TO"
             styles: caption
         - label:
             id: lbl_setpoint
-            align: TOP_MID
-            y: 150
+            align_to:
+              id: det_arc
+              align: CENTER
+              y: -8
             text: "--.-°"
-            text_font: font_setpoint
+            text_font: font_ring_xl
+        - label:
+            id: lbl_room
+            align_to:
+              id: det_arc
+              align: CENTER
+              y: 54
+            text: "Room --.-°"
+            text_font: inter_16
+            text_color: 0x8A94A3
         - button:
-            styles: round_btn
-            x: 40
-            y: 156
-            width: 120
-            height: 120
+            id: btn_sp_minus
+            align_to:
+              id: det_arc
+              align: BOTTOM_MID
+              x: -76
+              y: 6
+            width: 76
+            height: 76
+            radius: 38
             widgets:
-              - label: { align: CENTER, text: "\U000F0374" }
+              - label: { align: CENTER, text: "\U000F0374", text_font: font_icons_m, text_color: 0xF2F4F7 }
             on_click:
               - script.execute: { id: nudge_setpoint, delta: -0.5 }
         - button:
-            styles: round_btn
-            align: TOP_RIGHT
-            x: -40
-            y: 156
-            width: 120
-            height: 120
+            id: btn_sp_plus
+            align_to:
+              id: det_arc
+              align: BOTTOM_MID
+              x: 76
+              y: 6
+            width: 76
+            height: 76
+            radius: 38
             widgets:
-              - label: { align: CENTER, text: "\U000F0415" }
+              - label: { align: CENTER, text: "\U000F0415", text_font: font_icons_m, text_color: 0xF2F4F7 }
             on_click:
               - script.execute: { id: nudge_setpoint, delta: 0.5 }
 
         # -- mode --
-        - label:
-            x: 28
-            y: 316
-            text: "MODE"
-            styles: caption
         - obj:
-            x: 24
-            y: 344
-            width: 672
-            height: 150
+            align: TOP_MID
+            y: 462
+            width: 560
+            height: 96
             bg_opa: TRANSP
             border_width: 0
             pad_all: 0
@@ -847,140 +965,167 @@ lvgl:
               type: GRID
               grid_columns: [FR(1), FR(1), FR(1), FR(1)]
               grid_rows: [FR(1)]
-              pad_column: 12
             widgets:
-              - button:
-                  id: btn_m_cool
-                  styles: tile
-                  layout: &tile_layout { type: FLEX, flex_flow: COLUMN, flex_align_main: CENTER, flex_align_cross: CENTER, flex_align_track: CENTER }
-                  checked: { bg_color: 0x2F9BFF }
+              - obj:
                   grid_cell_column_pos: 0
                   grid_cell_row_pos: 0
                   grid_cell_x_align: STRETCH
                   grid_cell_y_align: STRETCH
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout: { type: FLEX, flex_flow: COLUMN, flex_align_main: START, flex_align_cross: CENTER, flex_align_track: CENTER, pad_row: 8 }
                   widgets:
-                    - label: { text: "\U000F0717", text_font: font_icons_l }
-                    - label: { text: "Cool", text_font: montserrat_20 }
-                  on_click:
-                    - script.execute: { id: set_mode, mode: "cool" }
-              - button:
-                  id: btn_m_heat
-                  styles: tile
-                  layout: *tile_layout
-                  checked: { bg_color: 0xFF7043 }
+                    - button:
+                        id: btn_m_cool
+                        styles: mode_round
+                        width: 66
+                        height: 66
+                        radius: 33
+                        checked: { bg_color: 0x2F9BFF, text_color: 0xFFFFFF }
+                        widgets:
+                          - label: { align: CENTER, text: "\U000F0717", text_font: font_icons_m }
+                        on_click:
+                          - script.execute: { id: set_mode, mode: "cool" }
+                    - label: { text: "Cool", text_font: inter_13, text_color: 0xAEB6C1 }
+              - obj:
                   grid_cell_column_pos: 1
                   grid_cell_row_pos: 0
                   grid_cell_x_align: STRETCH
                   grid_cell_y_align: STRETCH
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout: { type: FLEX, flex_flow: COLUMN, flex_align_main: START, flex_align_cross: CENTER, flex_align_track: CENTER, pad_row: 8 }
                   widgets:
-                    - label: { text: "\U000F0238", text_font: font_icons_l }
-                    - label: { text: "Heat", text_font: montserrat_20 }
-                  on_click:
-                    - script.execute: { id: set_mode, mode: "heat" }
-              - button:
-                  id: btn_m_fan
-                  styles: tile
-                  layout: *tile_layout
-                  checked: { bg_color: 0x26C6A6 }
+                    - button:
+                        id: btn_m_heat
+                        styles: mode_round
+                        width: 66
+                        height: 66
+                        radius: 33
+                        checked: { bg_color: 0xFF7043, text_color: 0xFFFFFF }
+                        widgets:
+                          - label: { align: CENTER, text: "\U000F0238", text_font: font_icons_m }
+                        on_click:
+                          - script.execute: { id: set_mode, mode: "heat" }
+                    - label: { text: "Heat", text_font: inter_13, text_color: 0xAEB6C1 }
+              - obj:
                   grid_cell_column_pos: 2
                   grid_cell_row_pos: 0
                   grid_cell_x_align: STRETCH
                   grid_cell_y_align: STRETCH
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout: { type: FLEX, flex_flow: COLUMN, flex_align_main: START, flex_align_cross: CENTER, flex_align_track: CENTER, pad_row: 8 }
                   widgets:
-                    - label: { text: "\U000F0210", text_font: font_icons_l }
-                    - label: { text: "Fan", text_font: montserrat_20 }
-                  on_click:
-                    - script.execute: { id: set_mode, mode: "fan_only" }
-              - button:
-                  id: btn_m_off
-                  styles: tile
-                  layout: *tile_layout
-                  # Red, matching panel::COLOR_OFF - Off must be unmistakable.
-                  checked: { bg_color: 0xE53935 }
+                    - button:
+                        id: btn_m_fan
+                        styles: mode_round
+                        width: 66
+                        height: 66
+                        radius: 33
+                        checked: { bg_color: 0x26C6A6, text_color: 0xFFFFFF }
+                        widgets:
+                          - label: { align: CENTER, text: "\U000F0210", text_font: font_icons_m }
+                        on_click:
+                          - script.execute: { id: set_mode, mode: "fan_only" }
+                    - label: { text: "Fan", text_font: inter_13, text_color: 0xAEB6C1 }
+              # Red, matching panel::COLOR_OFF - Off must be unmistakable.
+              - obj:
                   grid_cell_column_pos: 3
                   grid_cell_row_pos: 0
                   grid_cell_x_align: STRETCH
                   grid_cell_y_align: STRETCH
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout: { type: FLEX, flex_flow: COLUMN, flex_align_main: START, flex_align_cross: CENTER, flex_align_track: CENTER, pad_row: 8 }
                   widgets:
-                    - label: { text: "\U000F0425", text_font: font_icons_l }
-                    - label: { text: "Off", text_font: montserrat_20 }
-                  on_click:
-                    - script.execute: { id: set_mode, mode: "off" }
+                    - button:
+                        id: btn_m_off
+                        styles: mode_round
+                        width: 66
+                        height: 66
+                        radius: 33
+                        checked: { bg_color: 0xE53935, text_color: 0xFFFFFF }
+                        widgets:
+                          - label: { align: CENTER, text: "\U000F0425", text_font: font_icons_m }
+                        on_click:
+                          - script.execute: { id: set_mode, mode: "off" }
+                    - label: { text: "Off", text_font: inter_13, text_color: 0xAEB6C1 }
 
         # -- fan speed --
-        - label:
-            x: 28
-            y: 516
-            text: "FAN"
-            styles: caption
         - obj:
-            x: 24
-            y: 544
-            width: 672
-            height: 150
-            bg_opa: TRANSP
+            align: TOP_MID
+            y: 588
+            width: 560
+            height: 60
+            radius: 30
+            bg_color: 0x121418
             border_width: 0
-            pad_all: 0
+            pad_all: 5
             scrollable: false
             layout:
               type: GRID
               grid_columns: [FR(1), FR(1), FR(1), FR(1)]
               grid_rows: [FR(1)]
-              pad_column: 12
+              pad_column: 5
             widgets:
               - button:
                   id: btn_f_auto
-                  styles: tile
-                  layout: *tile_layout
-                  checked: { bg_color: 0x5C6BC0 }
+                  styles: fan_pill
+                  radius: 25
+                  checked: { bg_color: 0xF2F4F7, bg_opa: COVER, text_color: 0x08090B }
                   grid_cell_column_pos: 0
                   grid_cell_row_pos: 0
                   grid_cell_x_align: STRETCH
                   grid_cell_y_align: STRETCH
                   widgets:
-                    - label: { text: "\U000F171D", text_font: font_icons_l }
-                    - label: { text: "Auto", text_font: montserrat_20 }
+                    - label: { align: CENTER, text: "Auto", text_font: inter_16 }
                   on_click:
                     - script.execute: { id: set_fan, fan: "auto" }
               - button:
                   id: btn_f_night
-                  styles: tile
-                  layout: *tile_layout
-                  checked: { bg_color: 0x5C6BC0 }
+                  styles: fan_pill
+                  radius: 25
+                  checked: { bg_color: 0xF2F4F7, bg_opa: COVER, text_color: 0x08090B }
                   grid_cell_column_pos: 1
                   grid_cell_row_pos: 0
                   grid_cell_x_align: STRETCH
                   grid_cell_y_align: STRETCH
                   widgets:
-                    - label: { text: "\U000F0594", text_font: font_icons_l }
-                    - label: { text: "Night", text_font: montserrat_20 }
+                    - label: { align: CENTER, text: "Night", text_font: inter_16 }
                   on_click:
                     - script.execute: { id: set_fan, fan: "quiet" }
               - button:
                   id: btn_f_min
-                  styles: tile
-                  layout: *tile_layout
-                  checked: { bg_color: 0x5C6BC0 }
+                  styles: fan_pill
+                  radius: 25
+                  checked: { bg_color: 0xF2F4F7, bg_opa: COVER, text_color: 0x08090B }
                   grid_cell_column_pos: 2
                   grid_cell_row_pos: 0
                   grid_cell_x_align: STRETCH
                   grid_cell_y_align: STRETCH
                   widgets:
-                    - label: { text: "\U000F1472", text_font: font_icons_l }
-                    - label: { text: "Min", text_font: montserrat_20 }
+                    - label: { align: CENTER, text: "Min", text_font: inter_16 }
                   on_click:
                     - script.execute: { id: set_fan, fan: "low" }
               - button:
                   id: btn_f_max
-                  styles: tile
-                  layout: *tile_layout
-                  checked: { bg_color: 0x5C6BC0 }
+                  styles: fan_pill
+                  radius: 25
+                  checked: { bg_color: 0xF2F4F7, bg_opa: COVER, text_color: 0x08090B }
                   grid_cell_column_pos: 3
                   grid_cell_row_pos: 0
                   grid_cell_x_align: STRETCH
                   grid_cell_y_align: STRETCH
                   widgets:
-                    - label: { text: "\U000F1474", text_font: font_icons_l }
-                    - label: { text: "Max", text_font: montserrat_20 }
+                    - label: { align: CENTER, text: "Max", text_font: inter_16 }
                   on_click:
                     - script.execute: { id: set_fan, fan: "high" }

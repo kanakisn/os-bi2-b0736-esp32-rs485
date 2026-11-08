@@ -48,11 +48,15 @@ script:
   - id: refresh_c${i}
     then:
       - lambda: |-
-          const auto &c = panel::coils()[${i}];
+          auto &c = panel::coils()[${i}];
+          panel::settle(c);  // a command HA now confirms is no longer pending
           lv_label_set_text(id(c${i}_status), panel::status_line(c).c_str());
+          panel::spinner(id(c${i}_spin), c);
+          lv_obj_set_style_text_color(id(c${i}_status), lv_color_hex(panel::status_color(c, panel::COLOR_STATUS)),
+                                      LV_PART_MAIN);
           lv_label_set_text(id(c${i}_cur), panel::temp(panel::num(c.current)).c_str());
           std::string sp = (panel::available(c) && panel::text(c.mode) != "off")
-                               ? "set " + panel::temp(panel::num(c.target)) : std::string("");
+                               ? "set " + panel::temp(panel::shown_setpoint(c)) : std::string("");
           lv_label_set_text(id(c${i}_sp), sp.c_str());
           lv_obj_set_style_bg_color(id(c${i}_bar), lv_color_hex(panel::accent(c)), LV_PART_MAIN);
           if (c.card != nullptr)

@@ -134,3 +134,32 @@ community map describes it. A 200-239 diff against the basement coil is the next
 **Resolved later the same day:** the fan *was* held, just not immediately - see
 `coil-water-interlock-and-air-sampling.md` for the timing, Olimpia's documented
 behaviour, and the options for gating the coil on water availability.
+
+## One command in flight (2026-10-29)
+
+Reported on both screens: after a tap nothing changed until the coil answered, so
+people tapped again or tapped something else. On the loft the cause is that
+`olimpia_fancoil` **never publishes optimistically** - `control()` only queues FC06
+writes; `mode`/`fan_mode`/`target_temperature` change in `publish_all_()` after the
+registers are read back. So a tap looked ignored for up to a poll cycle.
+
+Same rule as the basement panel (`.knowledge/features/basement-panel-p4.md`, "One
+command in flight per coil"), implemented in `loft_ui.h` (`// ---- a command in
+flight`): every touch command goes through `send_mode` / `send_fan` /
+`commit_setpoint`, which call `loft::begin_*` first (refused while busy or when already
+in that state); `refresh_ui` (runs on every climate publish) calls `loft::settle` first;
+a 1 s `interval:` runs `loft::expire` (10 s -> "No response" in red). While busy the
+other tiles, the -/+ buttons (`btn_sp_minus`, `btn_sp_plus`) and the dial are disabled,
+the status chip shows only a spinner (`spin_status`), and a setpoint being sent shows
+in grey. No outline on the tapped tile and no "Sending..." text - both were tried and
+rejected by the user (2026-11-08). The theme got a `disabled:` button style for it.
+Round trips are logged as `[loft] command confirmed in N ms`.
+
+## Look: option C, "Rings" (2026-11-08)
+
+Same design as the basement panel (see `.knowledge/features/basement-panel-p4.md`,
+"Look: option C"). On the loft the existing `dial` arc *is* the ring and stays
+draggable (no tileview conflict on its side of the screen); knob white when on, grey
+when off. Setpoint in Space Grotesk 96, "Room 20.3°" under it, round mode buttons with
+labels and a fan pill strip on the right. Montserrat was replaced by Inter
+(`inter_12`..`inter_28`) throughout, page 2 included.

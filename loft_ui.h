@@ -12,7 +12,123 @@
 
 #include "lvgl.h"
 
+#include "esphome/core/hal.h"
+#include "esphome/core/log.h"
+
 namespace loft {
+
+// ---- a command in flight ----------------------------------------------------
+// Same rule as the basement panel (panel_ui.h): a tap answers at once, and the
+// controls lock until the coil reports the asked-for state. olimpia_fancoil
+// never publishes optimistically - the state changes only once the registers
+// are read back - so without this a tap looked ignored for a poll cycle.
+// Modes and fan modes are kept as ints (climate enums), -1 = none pending.
+
+static const uint32_t PENDING_TIMEOUT_MS = 10000;
+static const uint32_t FAILED_SHOW_MS = 6000;
+
+struct Pending {
+  int mode = -1;
+  int fan = -1;
+  float sp = NAN;
+  uint32_t since = 0;      // millis() of the first pending command, 0 = idle
+  uint32_t failed_at = 0;  // millis() of the last timeout, 0 = none
+};
+
+inline Pending &pending() {
+  static Pending p;
+  return p;
+}
+
+inline bool busy() { return pending().since != 0; }
+inline bool failed() {
+  auto &p = pending();
+  return p.failed_at != 0 && esphome::millis() - p.failed_at < FAILED_SHOW_MS;
+}
+
+inline void begin_() {
+  auto &p = pending();
+  if (p.since == 0)
+    p.since = esphome::millis() | 1;  // never 0, which means idle
+  p.failed_at = 0;
+}
+
+// False = don't send: busy, or already in that state (the coil would report
+// no change, which would only end in a false "No response").
+inline bool begin_mode(int want, int now) {
+  if (busy() || want == now)
+    return false;
+  pending().mode = want;
+  begin_();
+  return true;
+}
+
+inline bool begin_fan(int want, int now) {
+  if (busy() || want == now)
+    return false;
+  pending().fan = want;
+  begin_();
+  return true;
+}
+
+// Never refused for busy: -/+ and the dial are locked while busy, so an edit
+// that reaches commit began before a mode tap and must still go out.
+inline bool begin_setpoint(float want, float now) {
+  if (std::isnan(want) || std::fabs(want - now) < 0.05f)
+    return false;
+  pending().sp = want;
+  begin_();
+  return true;
+}
+
+// On every state the coil publishes: clear what it now confirms.
+inline void settle(int mode, int fan, float sp) {
+  auto &p = pending();
+  if (p.since == 0)
+    return;
+  if (p.mode >= 0 && mode == p.mode)
+    p.mode = -1;
+  if (p.fan >= 0 && fan == p.fan)
+    p.fan = -1;
+  if (!std::isnan(p.sp) && std::fabs(sp - p.sp) < 0.05f)
+    p.sp = NAN;
+  if (p.mode < 0 && p.fan < 0 && std::isnan(p.sp)) {
+    ESP_LOGI("loft", "command confirmed in %u ms", (unsigned) (esphome::millis() - p.since));
+    p.since = 0;
+  }
+}
+
+// Once a second. True when the screen needs a repaint.
+inline bool expire(uint32_t now) {
+  auto &p = pending();
+  if (p.since != 0 && now - p.since >= PENDING_TIMEOUT_MS) {
+    ESP_LOGW("loft", "no confirmation after %u ms (mode %d, fan %d, setpoint %.1f)", (unsigned) (now - p.since),
+             p.mode, p.fan, p.sp);
+    p = Pending{};
+    p.failed_at = now | 1;
+    return true;
+  }
+  if (p.failed_at != 0 && now - p.failed_at >= FAILED_SHOW_MS) {
+    p.failed_at = 0;
+    return true;
+  }
+  return false;
+}
+
+// One control: checked = the coil's real state; greyed out = locked while
+// another command is in flight. No outline - the status chip's spinner says
+// "sending" (an amber outline was tried and read as clutter).
+inline void ctl_btn(lv_obj_t *o, bool on, bool pending_this) {
+  if (on) lv_obj_add_state(o, LV_STATE_CHECKED);
+  else lv_obj_remove_state(o, LV_STATE_CHECKED);
+  if (busy() && !pending_this) lv_obj_add_state(o, LV_STATE_DISABLED);
+  else lv_obj_remove_state(o, LV_STATE_DISABLED);
+}
+
+inline void lock(lv_obj_t *o) {
+  if (busy()) lv_obj_add_state(o, LV_STATE_DISABLED);
+  else lv_obj_remove_state(o, LV_STATE_DISABLED);
+}
 
 // ---- activity log ----------------------------------------------------------
 

@@ -1,69 +1,61 @@
-# One big card on the "basement" tile: the coil controlled in place - setpoint
-# -/+ and the four modes - without opening the detail page. Tapping the header
-# opens the detail page for the fan speed. vars: i (index), label, y.
+# One coil card on the "basement" tile, option C ("Rings"): a ring showing the
+# setpoint, the room temperature inside it, -/+ at the ring's foot, round mode
+# buttons and a fan-speed strip - the coil is fully controlled in place.
+# Tapping the name opens the detail page. vars: i (index), label, x.
 # Its logic (debounce, repaint) is panel/card.yaml.
 obj:
   id: k${i}_card
-  x: 24
-  y: ${y}
-  width: 672
-  height: 280
-  radius: 24
-  bg_color: 0x151A21
+  x: ${x}
+  y: 40
+  width: 328
+  height: 528
+  radius: 32
+  bg_color: 0x121418
   border_width: 0
   pad_all: 0
   scrollable: false
   widgets:
-    # Mode accent on the left edge.
-    - obj:
-        id: k${i}_bar
-        x: 0
-        y: 0
-        width: 8
-        height: 280
-        radius: 0
-        border_width: 0
-        bg_color: 0x6B7480
-
-    # -- header: name, status, room temperature. Opens the detail page. --
+    # -- name and status. Opens the detail page. --
     - button:
-        x: 8
-        y: 0
-        width: 664
-        height: 96
-        radius: 0
+        align: TOP_MID
+        y: 8
+        width: 312
+        height: 64
+        radius: 24
         bg_opa: TRANSP
         pad_all: 0
         pressed:
-          bg_color: 0x1F2630
+          bg_color: 0x1E232B
           bg_opa: COVER
         widgets:
           - label:
-              x: 20
-              y: 14
+              align: TOP_MID
+              y: 8
               text: "${label}"
-              text_font: montserrat_28
+              text_font: inter_20
               text_color: 0xF2F4F7
           - label:
               id: k${i}_status
-              x: 20
-              y: 54
+              align: TOP_MID
+              y: 36
               text: "Waiting for Home Assistant"
-              text_font: montserrat_16
-              text_color: 0x7D8794
-          - label:
-              id: k${i}_cur
-              align: RIGHT_MID
-              x: -56
-              text: "--.-°"
-              text_font: font_row
-              text_color: 0xF2F4F7
-          - label:
-              align: RIGHT_MID
-              x: -16
-              text: "\U000F0142"
-              text_font: font_icons_s
-              text_color: 0x4A525E
+              text_font: inter_15
+              text_color: 0x8A94A3
+          # Stands in for the status text while a command is in flight.
+          - spinner:
+              id: k${i}_spin
+              align: TOP_MID
+              y: 36
+              width: 20
+              height: 20
+              spin_time: 1s
+              hidden: true
+              bg_opa: TRANSP
+              arc_width: 3
+              arc_color: 0x2A3038
+              indicator:
+                arc_width: 3
+                arc_color: 0xF2B233
         on_click:
           - lambda: |-
               id(sel) = ${i};
@@ -74,66 +66,109 @@ obj:
               animation: MOVE_LEFT
               time: 200ms
 
-    # -- setpoint: - value + --
+    # -- the ring: 270 degrees, 16-28 degC in half degrees. Display only;
+    #    -/+ set it (a drag would fight the tileview's swipe). --
+    - arc:
+        id: k${i}_arc
+        align: TOP_MID
+        y: 80
+        width: 280
+        height: 280
+        min_value: 32
+        max_value: 56
+        value: 44
+        rotation: 135
+        start_angle: 0
+        end_angle: 270
+        adjustable: false
+        clickable: false
+        arc_width: 16
+        arc_color: 0x1E232B
+        arc_rounded: true
+        indicator:
+          arc_width: 16
+          arc_color: 0x3A424D
+          arc_rounded: true
+        knob:
+          bg_color: 0x6B7480
+          pad_all: 4
+          border_width: 4
+          border_color: 0x121418
+    - label:
+        id: k${i}_sp
+        align_to:
+          id: k${i}_arc
+          align: CENTER
+          y: -14
+        text: "--.-°"
+        text_font: font_ring_sp
+        text_color: 0xF2F4F7
+    - label:
+        id: k${i}_cur
+        align_to:
+          id: k${i}_arc
+          align: CENTER
+          y: 34
+        text: "Room --.-°"
+        text_font: inter_15
+        text_color: 0x8A94A3
     - button:
-        x: 24
-        y: 104
-        width: 104
-        height: 72
-        radius: 18
+        id: k${i}_minus
+        align_to:
+          id: k${i}_arc
+          align: BOTTOM_MID
+          x: -60
+          y: 4
+        width: 60
+        height: 60
+        radius: 30
+        bg_color: 0x1E232B
         widgets:
-          - label: { align: CENTER, text: "\U000F0374", text_font: font_icons_s }
+          - label: { align: CENTER, text: "\U000F0374", text_font: font_icons_m, text_color: 0xF2F4F7 }
         on_click:
           - script.execute:
               id: k${i}_nudge
               delta: -0.5
-    - label:
-        id: k${i}_sp
-        align: TOP_MID
-        y: 104
-        text: "--.-°"
-        text_font: font_card_sp
     - button:
-        align: TOP_RIGHT
-        x: -24
-        y: 104
-        width: 104
-        height: 72
-        radius: 18
+        id: k${i}_plus
+        align_to:
+          id: k${i}_arc
+          align: BOTTOM_MID
+          x: 60
+          y: 4
+        width: 60
+        height: 60
+        radius: 30
+        bg_color: 0x1E232B
         widgets:
-          - label: { align: CENTER, text: "\U000F0415", text_font: font_icons_s }
+          - label: { align: CENTER, text: "\U000F0415", text_font: font_icons_m, text_color: 0xF2F4F7 }
         on_click:
           - script.execute:
               id: k${i}_nudge
               delta: 0.5
 
-    # -- mode --
+    # -- mode: four round buttons --
     - obj:
-        x: 24
-        y: 192
-        width: 624
-        height: 72
+        align: TOP_MID
+        y: 380
+        width: 270
+        height: 60
         bg_opa: TRANSP
         border_width: 0
         pad_all: 0
         scrollable: false
         layout:
-          type: GRID
-          grid_columns: [FR(1), FR(1), FR(1), FR(1)]
-          grid_rows: [FR(1)]
-          pad_column: 12
+          type: FLEX
+          flex_flow: ROW
+          flex_align_main: SPACE_BETWEEN
+          flex_align_cross: CENTER
         widgets:
           - button:
               id: k${i}_m_cool
-              layout: &card_mode_layout { type: FLEX, flex_flow: ROW, flex_align_main: CENTER, flex_align_cross: CENTER, flex_align_track: CENTER, pad_column: 8 }
-              checked: { bg_color: 0x2F9BFF }
-              grid_cell_column_pos: 0
-              grid_cell_row_pos: 0
-              grid_cell_x_align: STRETCH
-              grid_cell_y_align: STRETCH
+              styles: mode_round
+              checked: { bg_color: 0x2F9BFF, text_color: 0xFFFFFF }
               widgets:
-                - label: { text: "\U000F0717", text_font: font_icons_s }
-                - label: { text: "Cool", text_font: montserrat_20 }
+                - label: { align: CENTER, text: "\U000F0717", text_font: font_icons_m }
               on_click:
                 - script.execute:
                     id: set_mode_of
@@ -141,15 +176,10 @@ obj:
                     mode: "cool"
           - button:
               id: k${i}_m_heat
-              layout: *card_mode_layout
-              checked: { bg_color: 0xFF7043 }
-              grid_cell_column_pos: 1
-              grid_cell_row_pos: 0
-              grid_cell_x_align: STRETCH
-              grid_cell_y_align: STRETCH
+              styles: mode_round
+              checked: { bg_color: 0xFF7043, text_color: 0xFFFFFF }
               widgets:
-                - label: { text: "\U000F0238", text_font: font_icons_s }
-                - label: { text: "Heat", text_font: montserrat_20 }
+                - label: { align: CENTER, text: "\U000F0238", text_font: font_icons_m }
               on_click:
                 - script.execute:
                     id: set_mode_of
@@ -157,15 +187,10 @@ obj:
                     mode: "heat"
           - button:
               id: k${i}_m_fan
-              layout: *card_mode_layout
-              checked: { bg_color: 0x26C6A6 }
-              grid_cell_column_pos: 2
-              grid_cell_row_pos: 0
-              grid_cell_x_align: STRETCH
-              grid_cell_y_align: STRETCH
+              styles: mode_round
+              checked: { bg_color: 0x26C6A6, text_color: 0xFFFFFF }
               widgets:
-                - label: { text: "\U000F0210", text_font: font_icons_s }
-                - label: { text: "Fan", text_font: montserrat_20 }
+                - label: { align: CENTER, text: "\U000F0210", text_font: font_icons_m }
               on_click:
                 - script.execute:
                     id: set_mode_of
@@ -173,18 +198,91 @@ obj:
                     mode: "fan_only"
           - button:
               id: k${i}_m_off
-              layout: *card_mode_layout
+              styles: mode_round
               # Red, matching panel::COLOR_OFF.
-              checked: { bg_color: 0xE53935 }
-              grid_cell_column_pos: 3
-              grid_cell_row_pos: 0
-              grid_cell_x_align: STRETCH
-              grid_cell_y_align: STRETCH
+              checked: { bg_color: 0xE53935, text_color: 0xFFFFFF }
               widgets:
-                - label: { text: "\U000F0425", text_font: font_icons_s }
-                - label: { text: "Off", text_font: montserrat_20 }
+                - label: { align: CENTER, text: "\U000F0425", text_font: font_icons_m }
               on_click:
                 - script.execute:
                     id: set_mode_of
                     idx: ${i}
                     mode: "off"
+
+    # -- fan speed: a pill strip --
+    - obj:
+        align: TOP_MID
+        y: 456
+        width: 296
+        height: 52
+        radius: 26
+        bg_color: 0x0B0D10
+        border_width: 0
+        pad_all: 4
+        scrollable: false
+        layout:
+          type: GRID
+          grid_columns: [FR(1), FR(1), FR(1), FR(1)]
+          grid_rows: [FR(1)]
+          pad_column: 4
+        widgets:
+          - button:
+              id: k${i}_f_auto
+              styles: fan_pill
+              checked: { bg_color: 0xF2F4F7, bg_opa: COVER, text_color: 0x08090B }
+              grid_cell_column_pos: 0
+              grid_cell_row_pos: 0
+              grid_cell_x_align: STRETCH
+              grid_cell_y_align: STRETCH
+              widgets:
+                - label: { align: CENTER, text: "Auto" }
+              on_click:
+                - script.execute:
+                    id: set_fan_of
+                    idx: ${i}
+                    fan: "auto"
+          - button:
+              id: k${i}_f_night
+              styles: fan_pill
+              checked: { bg_color: 0xF2F4F7, bg_opa: COVER, text_color: 0x08090B }
+              grid_cell_column_pos: 1
+              grid_cell_row_pos: 0
+              grid_cell_x_align: STRETCH
+              grid_cell_y_align: STRETCH
+              widgets:
+                - label: { align: CENTER, text: "Night" }
+              on_click:
+                - script.execute:
+                    id: set_fan_of
+                    idx: ${i}
+                    fan: "quiet"
+          - button:
+              id: k${i}_f_min
+              styles: fan_pill
+              checked: { bg_color: 0xF2F4F7, bg_opa: COVER, text_color: 0x08090B }
+              grid_cell_column_pos: 2
+              grid_cell_row_pos: 0
+              grid_cell_x_align: STRETCH
+              grid_cell_y_align: STRETCH
+              widgets:
+                - label: { align: CENTER, text: "Min" }
+              on_click:
+                - script.execute:
+                    id: set_fan_of
+                    idx: ${i}
+                    fan: "low"
+          - button:
+              id: k${i}_f_max
+              styles: fan_pill
+              checked: { bg_color: 0xF2F4F7, bg_opa: COVER, text_color: 0x08090B }
+              grid_cell_column_pos: 3
+              grid_cell_row_pos: 0
+              grid_cell_x_align: STRETCH
+              grid_cell_y_align: STRETCH
+              widgets:
+                - label: { align: CENTER, text: "Max" }
+              on_click:
+                - script.execute:
+                    id: set_fan_of
+                    idx: ${i}
+                    fan: "high"

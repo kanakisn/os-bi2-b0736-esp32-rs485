@@ -6,10 +6,10 @@ button:
   width: 672
   height: 76
   radius: 18
-  bg_color: 0x151A21
+  bg_color: 0x121418
   pad_all: 0
   pressed:
-    bg_color: 0x1F2630
+    bg_color: 0x1E232B
   widgets:
     # Mode accent on the left edge.
     - obj:
@@ -25,14 +25,29 @@ button:
         x: 28
         y: 9
         text: "${label}"
-        text_font: montserrat_22
+        text_font: inter_22
         text_color: 0xF2F4F7
+    # Stands in for the status text while a command is in flight.
+    - spinner:
+        id: c${i}_spin
+        x: 28
+        y: 45
+        width: 22
+        height: 22
+        spin_time: 1s
+        hidden: true
+        bg_opa: TRANSP
+        arc_width: 3
+        arc_color: 0x2A323D
+        indicator:
+          arc_width: 3
+          arc_color: 0xF2B233
     - label:
         id: c${i}_status
         x: 28
         y: 44
         text: "Waiting for Home Assistant"
-        text_font: montserrat_16
+        text_font: inter_16
         text_color: 0x7D8794
     - label:
         id: c${i}_cur
@@ -48,7 +63,7 @@ button:
         x: -64
         y: 20
         text: ""
-        text_font: montserrat_16
+        text_font: inter_16
         text_color: 0x7D8794
     - label:
         align: RIGHT_MID

@@ -249,20 +249,37 @@ sensor:
 # Inter for the numbers, Material Design Icons for the icons. Glyph sets are
 # kept to what is drawn - every glyph at 112 px costs flash.
 font:
+  # Option C (2026-11-08): Space Grotesk for the setpoint, Inter for text.
+  # Text fonts take ESPHome's default glyph set (GF_Latin_Kernel), which has
+  # the "°" and "·" the built-in Montserrat lacked.
   - id: font_setpoint
     file:
       type: gfonts
-      family: Inter
-      weight: 600
-    size: 112
-    glyphs: "0123456789.-°"
-  - id: font_room
-    file:
-      type: gfonts
-      family: Inter
+      family: Space Grotesk
       weight: 500
-    size: 40
+    size: 96
     glyphs: "0123456789.-°"
+  - id: inter_12
+    file: { type: gfonts, family: Inter, weight: 400 }
+    size: 12
+  - id: inter_13
+    file: { type: gfonts, family: Inter, weight: 500 }
+    size: 13
+  - id: inter_14
+    file: { type: gfonts, family: Inter, weight: 400 }
+    size: 14
+  - id: inter_16
+    file: { type: gfonts, family: Inter, weight: 400 }
+    size: 16
+  - id: inter_18
+    file: { type: gfonts, family: Inter, weight: 400 }
+    size: 18
+  - id: inter_20
+    file: { type: gfonts, family: Inter, weight: 500 }
+    size: 20
+  - id: inter_28
+    file: { type: gfonts, family: Inter, weight: 600 }
+    size: 28
   - id: font_icons_l
     file: &mdi
       type: web
@@ -291,6 +308,8 @@ font:
       - "\U000F0319"   # lan-disconnect
       - "\U000F0393"   # thermostat (idle)
       - "\U000F1A85"   # water-thermometer (waiting for water)
+      - "\U000F0374"   # minus
+      - "\U000F0415"   # plus
 
 # ---- Colours ----
 # One accent per mode, used by the dial, the setpoint and the mode tiles, so
@@ -340,17 +359,67 @@ interval:
           loft::hist_push(id(link_online).state ? id(fancoil).current_temperature : NAN,
                           on ? id(fancoil).target_temperature : NAN);
       - script.execute: refresh_history
+  # A command not confirmed in 10 s is dropped and shows "No response" (and
+  # this clears that notice again). See loft::expire.
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: return loft::expire(millis());
+          then:
+            - script.execute: refresh_ui
 
 script:
+  # ---- Commands: one in flight at a time ----
+  # Each first marks itself pending (loft::begin_*), which refuses while
+  # another is in flight; the coil publishing the asked-for state clears it
+  # (loft::settle, top of refresh_ui).
   - id: commit_setpoint
     mode: restart
     then:
       - delay: 2s
-      - lambda: id(last_local_ms) = millis();
-      - climate.control:
-          id: fancoil
-          target_temperature: !lambda return id(ui_setpoint);
+      - if:
+          condition:
+            lambda: return loft::begin_setpoint(id(ui_setpoint), id(fancoil).target_temperature);
+          then:
+            - lambda: id(last_local_ms) = millis();
+            - climate.control:
+                id: fancoil
+                target_temperature: !lambda return id(ui_setpoint);
       - lambda: id(editing_setpoint) = false;
+      - script.execute: refresh_ui
+
+  - id: send_mode
+    parameters:
+      m: int
+    then:
+      - if:
+          condition:
+            lambda: return loft::begin_mode(m, (int) id(fancoil).mode);
+          then:
+            - lambda: |-
+                id(last_local_ms) = millis();
+                auto call = id(fancoil).make_call();
+                call.set_mode((climate::ClimateMode) m);
+                call.perform();
+            - script.execute: refresh_ui
+
+  - id: send_fan
+    parameters:
+      f: int
+    then:
+      - if:
+          condition:
+            lambda: |-
+              int now = id(fancoil).fan_mode.has_value() ? (int) *id(fancoil).fan_mode : -1;
+              return loft::begin_fan(f, now);
+          then:
+            - lambda: |-
+                id(last_local_ms) = millis();
+                auto call = id(fancoil).make_call();
+                call.set_fan_mode((climate::ClimateFanMode) f);
+                call.perform();
+            - script.execute: refresh_ui
 
   # Shared by the dial and the +/- buttons. `value` is absolute, in degC.
   - id: set_ui_setpoint
@@ -379,6 +448,7 @@ script:
       delta: float
     then:
       - lambda: |-
+          if (loft::busy()) return;  // locked: a command is in flight
           float base = id(editing_setpoint) ? id(ui_setpoint)
                                             : id(fancoil).target_temperature;
           if (!std::isnan(base)) id(set_ui_setpoint)->execute(base + delta);
@@ -399,6 +469,10 @@ script:
 
   - id: refresh_ui
     then:
+      # A command the coil now reports as done is no longer pending.
+      - lambda: |-
+          int fan = id(fancoil).fan_mode.has_value() ? (int) *id(fancoil).fan_mode : -1;
+          loft::settle((int) id(fancoil).mode, fan, id(fancoil).target_temperature);
       # -- activity log: diff against what the screen last saw --
       - lambda: |-
           using namespace esphome::climate;
@@ -503,18 +577,24 @@ script:
           id: lbl_room
           text: !lambda |-
             float t = id(fancoil).current_temperature;
-            return std::isnan(t) ? std::string("--.-°") : str_sprintf("%.1f°", t);
+            return std::isnan(t) ? std::string("Room --.-°") : str_sprintf("Room %.1f°", t);
       - if:
           condition:
             lambda: return !id(editing_setpoint) && !std::isnan(id(fancoil).target_temperature);
           then:
+            # A setpoint being sent stays on screen (in grey, below) until the
+            # coil confirms it, instead of jumping back to the old one.
             - lvgl.label.update:
                 id: lbl_setpoint
-                text: !lambda return str_sprintf("%.1f°", id(fancoil).target_temperature);
+                text: !lambda |-
+                  float sp = std::isnan(loft::pending().sp) ? id(fancoil).target_temperature : loft::pending().sp;
+                  return str_sprintf("%.1f°", sp);
             - lambda: id(painting) = true;
             - lvgl.arc.update:
                 id: dial
-                value: !lambda return (int) lroundf(id(fancoil).target_temperature * 2.0f);
+                value: !lambda |-
+                  float sp = std::isnan(loft::pending().sp) ? id(fancoil).target_temperature : loft::pending().sp;
+                  return (int) lroundf(sp * 2.0f);
             - lambda: id(painting) = false;
       # Mode accent: dial arc, knob and setpoint number.
       - lvgl.arc.update:
@@ -525,19 +605,17 @@ script:
                 case climate::CLIMATE_MODE_HEAT:     return lv_color_hex(0xFF7043);
                 case climate::CLIMATE_MODE_COOL:     return lv_color_hex(0x2F9BFF);
                 case climate::CLIMATE_MODE_FAN_ONLY: return lv_color_hex(0x26C6A6);
-                default:                             return lv_color_hex(0x6B7480);
+                default:                             return lv_color_hex(0x3A424D);
               }
+          # Option C: a white knob while on, grey when off.
           knob:
             bg_color: !lambda |-
-              switch (id(fancoil).mode) {
-                case climate::CLIMATE_MODE_HEAT:     return lv_color_hex(0xFF7043);
-                case climate::CLIMATE_MODE_COOL:     return lv_color_hex(0x2F9BFF);
-                case climate::CLIMATE_MODE_FAN_ONLY: return lv_color_hex(0x26C6A6);
-                default:                             return lv_color_hex(0x6B7480);
-              }
+              return id(fancoil).mode == climate::CLIMATE_MODE_OFF ? lv_color_hex(0x6B7480)
+                                                                  : lv_color_hex(0xF2F4F7);
       - lvgl.label.update:
           id: lbl_setpoint
           text_color: !lambda |-
+            if (!std::isnan(loft::pending().sp) && !id(editing_setpoint)) return lv_color_hex(0x7D8794);
             return id(fancoil).mode == climate::CLIMATE_MODE_OFF ? lv_color_hex(0x6B7480)
                                                                   : lv_color_hex(0xF2F4F7);
       # Status chip: what the coil is actually doing, not what was asked.
@@ -545,6 +623,7 @@ script:
           id: lbl_status_icon
           text: !lambda |-
             using namespace esphome::climate;
+            if (loft::failed()) return std::string("\U000F0319");
             if (!id(link_online).state) return std::string("\U000F0319");
             if (id(waiting_water)) return std::string("\U000F1A85");
             switch (id(fancoil).action) {
@@ -556,6 +635,7 @@ script:
             }
           text_color: !lambda |-
             using namespace esphome::climate;
+            if (loft::failed()) return lv_color_hex(0xEF5350);
             if (!id(link_online).state) return lv_color_hex(0xEF5350);
             if (id(waiting_water)) return lv_color_hex(0xFFB300);
             switch (id(fancoil).action) {
@@ -568,6 +648,7 @@ script:
           id: lbl_status
           text: !lambda |-
             using namespace esphome::climate;
+            if (loft::failed()) return std::string("No response");
             if (!id(link_online).state) return std::string("Fan coil offline");
             if (id(waiting_water)) return std::string("Waiting for water");
             switch (id(fancoil).action) {
@@ -577,38 +658,39 @@ script:
               case CLIMATE_ACTION_OFF:     return std::string("Off");
               default:                     return std::string("Idle");
             }
-      - lvgl.widget.update:
-          id: btn_off
-          state:
-            checked: !lambda return id(fancoil).mode == climate::CLIMATE_MODE_OFF;
-      - lvgl.widget.update:
-          id: btn_cool
-          state:
-            checked: !lambda return id(fancoil).mode == climate::CLIMATE_MODE_COOL;
-      - lvgl.widget.update:
-          id: btn_heat
-          state:
-            checked: !lambda return id(fancoil).mode == climate::CLIMATE_MODE_HEAT;
-      - lvgl.widget.update:
-          id: btn_fanonly
-          state:
-            checked: !lambda return id(fancoil).mode == climate::CLIMATE_MODE_FAN_ONLY;
-      - lvgl.widget.update:
-          id: btn_fan_auto
-          state:
-            checked: !lambda return id(fancoil).fan_mode == climate::CLIMATE_FAN_AUTO;
-      - lvgl.widget.update:
-          id: btn_fan_min
-          state:
-            checked: !lambda return id(fancoil).fan_mode == climate::CLIMATE_FAN_LOW;
-      - lvgl.widget.update:
-          id: btn_fan_night
-          state:
-            checked: !lambda return id(fancoil).fan_mode == climate::CLIMATE_FAN_QUIET;
-      - lvgl.widget.update:
-          id: btn_fan_max
-          state:
-            checked: !lambda return id(fancoil).fan_mode == climate::CLIMATE_FAN_HIGH;
+      # While a command is in flight the chip shows only the spinner.
+      - lambda: |-
+          auto show = [](lv_obj_t *o, bool on) {
+            if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+          };
+          show(id(spin_status), loft::busy());
+          show(id(lbl_status_icon), !loft::busy());
+          show(id(lbl_status), !loft::busy());
+      # Checked = the coil's real state; greyed out = locked while a command
+      # is in flight (all but the tapped one).
+      - lambda: |-
+          using namespace esphome::climate;
+          auto m = id(fancoil).mode;
+          auto f = id(fancoil).fan_mode;
+          const auto &p = loft::pending();
+          auto mode_btn = [&](lv_obj_t *o, ClimateMode want) {
+            loft::ctl_btn(o, m == want, p.mode == (int) want);
+          };
+          auto fan_btn = [&](lv_obj_t *o, ClimateFanMode want) {
+            loft::ctl_btn(o, f.has_value() && *f == want, p.fan == (int) want);
+          };
+          mode_btn(id(btn_off), CLIMATE_MODE_OFF);
+          mode_btn(id(btn_cool), CLIMATE_MODE_COOL);
+          mode_btn(id(btn_heat), CLIMATE_MODE_HEAT);
+          mode_btn(id(btn_fanonly), CLIMATE_MODE_FAN_ONLY);
+          fan_btn(id(btn_fan_auto), CLIMATE_FAN_AUTO);
+          fan_btn(id(btn_fan_min), CLIMATE_FAN_LOW);
+          fan_btn(id(btn_fan_night), CLIMATE_FAN_QUIET);
+          fan_btn(id(btn_fan_max), CLIMATE_FAN_HIGH);
+          loft::lock(id(btn_sp_minus));
+          loft::lock(id(btn_sp_plus));
+          loft::lock(id(dial));
 
       # -- page 2: status table. Rows line up with lbl_status_keys. --
       - lvgl.label.update:
@@ -692,33 +774,49 @@ lvgl:
     label:
       text_color: 0xF2F4F7
     button:
-      bg_color: 0x1C222B
+      bg_color: 0x1E232B
       text_color: 0xC9D1DA
       radius: 18
       border_width: 0
       shadow_width: 0
       pressed:
-        bg_color: 0x2A323D
+        bg_color: 0x2A3038
       checked:
         text_color: 0xFFFFFF
+      # Locked while a command is in flight (loft::busy).
+      disabled:
+        bg_opa: 40%
+        text_opa: 40%
   style_definitions:
     - id: card
-      bg_color: 0x151A21
+      bg_color: 0x121418
       bg_opa: COVER
       radius: 24
       border_width: 0
       pad_all: 16
     - id: caption
-      text_font: montserrat_16
-      text_color: 0x7D8794
+      text_font: inter_13
+      text_color: 0x8A94A3
       text_letter_space: 2
     - id: tile
       pad_all: 6
       pad_row: 4
+    # Option C: round icon-only mode buttons, and the fan-speed pills.
+    - id: mode_round
+      width: 64
+      height: 64
+      radius: 32
+      bg_color: 0x1E232B
+      text_color: 0xAEB6C1
+    - id: fan_pill
+      radius: 24
+      bg_opa: TRANSP
+      text_font: inter_16
+      text_color: 0xAEB6C1
     - id: round_btn
       radius: 40
-      bg_color: 0x1C222B
-      text_font: font_icons_l
+      bg_color: 0x1E232B
+      text_font: font_icons_s
       text_color: 0xF2F4F7
     - id: dot_on
       width: 8
@@ -731,13 +829,13 @@ lvgl:
       height: 8
       radius: 4
       border_width: 0
-      bg_color: 0x3A424D
+      bg_color: 0x2A3038
     - id: table
-      text_font: montserrat_18
+      text_font: inter_18
       text_line_space: 9
   pages:
     - id: main_page
-      bg_color: 0x0B0E13
+      bg_color: 0x08090B
       bg_opa: COVER
       scrollable: false
       widgets:
@@ -746,13 +844,13 @@ lvgl:
             x: 28
             y: 20
             text: "Loft"
-            text_font: montserrat_28
+            text_font: inter_28
         - label:
             id: lbl_clock
             align: TOP_MID
             y: 25
             text: ""
-            text_font: montserrat_20
+            text_font: inter_20
             text_color: 0xC9D1DA
         - obj:
             align: TOP_RIGHT
@@ -761,7 +859,7 @@ lvgl:
             height: 44
             width: SIZE_CONTENT
             radius: 22
-            bg_color: 0x151A21
+            bg_color: 0x121418
             border_width: 0
             pad_left: 14
             pad_right: 18
@@ -775,6 +873,19 @@ lvgl:
               flex_align_track: CENTER
               pad_column: 8
             widgets:
+              # Replaces icon and text while a command is in flight.
+              - spinner:
+                  id: spin_status
+                  width: 24
+                  height: 24
+                  spin_time: 1s
+                  hidden: true
+                  bg_opa: TRANSP
+                  arc_width: 3
+                  arc_color: 0x2A3038
+                  indicator:
+                    arc_width: 3
+                    arc_color: 0xF2B233
               - label:
                   id: lbl_status_icon
                   text: "\U000F0319"
@@ -783,7 +894,7 @@ lvgl:
               - label:
                   id: lbl_status
                   text: "Waiting for fan coil"
-                  text_font: montserrat_18
+                  text_font: inter_18
 
         - tileview:
             id: tiles
@@ -804,8 +915,8 @@ lvgl:
                 widgets:
                   - arc:
                       id: dial
-                      x: 40
-                      y: 8
+                      x: 28
+                      y: 4
                       width: 380
                       height: 380
                       # Half-degree units: 30..60 is 15.0..30.0 degC.
@@ -818,22 +929,23 @@ lvgl:
                       start_angle: 0
                       end_angle: 270
                       adjustable: true
-                      arc_width: 22
-                      arc_color: 0x1C222B
+                      arc_width: 18
+                      arc_color: 0x1E232B
                       arc_rounded: true
                       indicator:
-                        arc_width: 22
-                        arc_color: 0x6B7480
+                        arc_width: 18
+                        arc_color: 0x3A424D
                         arc_rounded: true
                       knob:
                         bg_color: 0x6B7480
                         pad_all: 6
-                        border_width: 4
-                        border_color: 0x0B0E13
+                        border_width: 5
+                        border_color: 0x08090B
                       on_value:
                         - if:
                             condition:
-                              lambda: return !id(painting);
+                              # Not a repaint, and not locked by a command in flight.
+                              lambda: return !id(painting) && !loft::busy();
                             then:
                               - script.execute:
                                   id: set_ui_setpoint
@@ -842,7 +954,7 @@ lvgl:
                       align_to:
                         id: dial
                         align: CENTER
-                        y: -92
+                        y: -86
                       text: "SET TO"
                       styles: caption
                   - label:
@@ -850,45 +962,29 @@ lvgl:
                       align_to:
                         id: dial
                         align: CENTER
-                        y: -18
+                        y: -14
                       text: "--.-°"
                       text_font: font_setpoint
                       text_color: 0x6B7480
-                  - obj:
+                  - label:
+                      id: lbl_room
                       align_to:
                         id: dial
                         align: CENTER
-                        y: 62
-                      width: SIZE_CONTENT
-                      height: SIZE_CONTENT
-                      bg_opa: TRANSP
-                      border_width: 0
-                      pad_all: 0
-                      scrollable: false
-                      layout:
-                        type: FLEX
-                        flex_flow: ROW
-                        flex_align_cross: CENTER
-                        pad_column: 6
-                      widgets:
-                        - label:
-                            text: "\U000F0F55"
-                            text_font: font_icons_s
-                            text_color: 0x7D8794
-                        - label:
-                            id: lbl_room
-                            text: "--.-°"
-                            text_font: font_room
-                            text_color: 0xC9D1DA
+                        y: 56
+                      text: "Room --.-°"
+                      text_font: inter_18
+                      text_color: 0x8A94A3
                   - button:
+                      id: btn_sp_minus
                       styles: round_btn
                       align_to:
                         id: dial
                         align: CENTER
-                        x: -76
-                        y: 150
-                      width: 80
-                      height: 80
+                        x: -82
+                        y: 156
+                      width: 72
+                      height: 72
                       widgets:
                         - label:
                             align: CENTER
@@ -898,14 +994,15 @@ lvgl:
                             id: nudge_setpoint
                             delta: -0.5
                   - button:
+                      id: btn_sp_plus
                       styles: round_btn
                       align_to:
                         id: dial
                         align: CENTER
-                        x: 76
-                        y: 150
-                      width: 80
-                      height: 80
+                        x: 82
+                        y: 156
+                      width: 72
+                      height: 72
                       widgets:
                         - label:
                             align: CENTER
@@ -915,170 +1012,178 @@ lvgl:
                             id: nudge_setpoint
                             delta: 0.5
 
-                  # -- mode --
+                  # -- mode: option C, round buttons with labels --
+                  - label:
+                      x: 444
+                      y: 36
+                      text: "MODE"
+                      styles: caption
                   - obj:
-                      styles: card
-                      x: 456
-                      y: 4
-                      width: 320
-                      height: 186
+                      x: 436
+                      y: 62
+                      width: 340
+                      height: 96
+                      bg_opa: TRANSP
+                      border_width: 0
+                      pad_all: 0
                       scrollable: false
                       layout:
                         type: GRID
                         grid_columns: [FR(1), FR(1), FR(1), FR(1)]
-                        grid_rows: [CONTENT, FR(1)]
-                        pad_row: 12
-                        pad_column: 10
+                        grid_rows: [FR(1)]
                       widgets:
-                        - label:
+                        - obj:
                             grid_cell_column_pos: 0
                             grid_cell_row_pos: 0
-                            grid_cell_column_span: 4
-                            text: "MODE"
-                            styles: caption
-                        - button:
-                            id: btn_cool
-                            styles: tile
-                            layout: &tile_layout { type: FLEX, flex_flow: COLUMN, flex_align_main: CENTER, flex_align_cross: CENTER, flex_align_track: CENTER }
-                            checked: { bg_color: 0x2F9BFF }
-                            grid_cell_column_pos: 0
-                            grid_cell_row_pos: 1
                             grid_cell_x_align: STRETCH
                             grid_cell_y_align: STRETCH
+                            bg_opa: TRANSP
+                            border_width: 0
+                            pad_all: 0
+                            scrollable: false
+                            layout: { type: FLEX, flex_flow: COLUMN, flex_align_main: START, flex_align_cross: CENTER, flex_align_track: CENTER, pad_row: 8 }
                             widgets:
-                              - label: { text: "\U000F0717", text_font: font_icons_l }
-                              - label: { text: "Cool", text_font: montserrat_16 }
-                            on_click:
-                              - lambda: id(last_local_ms) = millis();
-                              - climate.control: { id: fancoil, mode: COOL }
-                        - button:
-                            id: btn_heat
-                            styles: tile
-                            layout: *tile_layout
-                            checked: { bg_color: 0xFF7043 }
+                              - button:
+                                  id: btn_cool
+                                  styles: mode_round
+                                  checked: { bg_color: 0x2F9BFF, text_color: 0xFFFFFF }
+                                  widgets:
+                                    - label: { align: CENTER, text: "\U000F0717", text_font: font_icons_s }
+                                  on_click:
+                                    - script.execute: { id: send_mode, m: !lambda return (int) climate::CLIMATE_MODE_COOL; }
+                              - label: { text: "Cool", text_font: inter_13, text_color: 0xAEB6C1 }
+                        - obj:
                             grid_cell_column_pos: 1
-                            grid_cell_row_pos: 1
+                            grid_cell_row_pos: 0
                             grid_cell_x_align: STRETCH
                             grid_cell_y_align: STRETCH
+                            bg_opa: TRANSP
+                            border_width: 0
+                            pad_all: 0
+                            scrollable: false
+                            layout: { type: FLEX, flex_flow: COLUMN, flex_align_main: START, flex_align_cross: CENTER, flex_align_track: CENTER, pad_row: 8 }
                             widgets:
-                              - label: { text: "\U000F0238", text_font: font_icons_l }
-                              - label: { text: "Heat", text_font: montserrat_16 }
-                            on_click:
-                              - lambda: id(last_local_ms) = millis();
-                              - climate.control: { id: fancoil, mode: HEAT }
-                        - button:
-                            id: btn_fanonly
-                            styles: tile
-                            layout: *tile_layout
-                            checked: { bg_color: 0x26C6A6 }
+                              - button:
+                                  id: btn_heat
+                                  styles: mode_round
+                                  checked: { bg_color: 0xFF7043, text_color: 0xFFFFFF }
+                                  widgets:
+                                    - label: { align: CENTER, text: "\U000F0238", text_font: font_icons_s }
+                                  on_click:
+                                    - script.execute: { id: send_mode, m: !lambda return (int) climate::CLIMATE_MODE_HEAT; }
+                              - label: { text: "Heat", text_font: inter_13, text_color: 0xAEB6C1 }
+                        - obj:
                             grid_cell_column_pos: 2
-                            grid_cell_row_pos: 1
+                            grid_cell_row_pos: 0
                             grid_cell_x_align: STRETCH
                             grid_cell_y_align: STRETCH
+                            bg_opa: TRANSP
+                            border_width: 0
+                            pad_all: 0
+                            scrollable: false
+                            layout: { type: FLEX, flex_flow: COLUMN, flex_align_main: START, flex_align_cross: CENTER, flex_align_track: CENTER, pad_row: 8 }
                             widgets:
-                              - label: { text: "\U000F0210", text_font: font_icons_l }
-                              - label: { text: "Fan", text_font: montserrat_16 }
-                            on_click:
-                              - lambda: id(last_local_ms) = millis();
-                              - climate.control: { id: fancoil, mode: FAN_ONLY }
-                        - button:
-                            id: btn_off
-                            styles: tile
-                            layout: *tile_layout
-                            # Red, as on the basement panel - Off must be unmistakable.
-                            checked: { bg_color: 0xE53935 }
+                              - button:
+                                  id: btn_fanonly
+                                  styles: mode_round
+                                  checked: { bg_color: 0x26C6A6, text_color: 0xFFFFFF }
+                                  widgets:
+                                    - label: { align: CENTER, text: "\U000F0210", text_font: font_icons_s }
+                                  on_click:
+                                    - script.execute: { id: send_mode, m: !lambda return (int) climate::CLIMATE_MODE_FAN_ONLY; }
+                              - label: { text: "Fan", text_font: inter_13, text_color: 0xAEB6C1 }
+                        # Red, matching the basement panel's COLOR_OFF.
+                        - obj:
                             grid_cell_column_pos: 3
-                            grid_cell_row_pos: 1
+                            grid_cell_row_pos: 0
                             grid_cell_x_align: STRETCH
                             grid_cell_y_align: STRETCH
+                            bg_opa: TRANSP
+                            border_width: 0
+                            pad_all: 0
+                            scrollable: false
+                            layout: { type: FLEX, flex_flow: COLUMN, flex_align_main: START, flex_align_cross: CENTER, flex_align_track: CENTER, pad_row: 8 }
                             widgets:
-                              - label: { text: "\U000F0425", text_font: font_icons_l }
-                              - label: { text: "Off", text_font: montserrat_16 }
-                            on_click:
-                              - lambda: id(last_local_ms) = millis();
-                              - climate.control: { id: fancoil, mode: "OFF" }
+                              - button:
+                                  id: btn_off
+                                  styles: mode_round
+                                  checked: { bg_color: 0xE53935, text_color: 0xFFFFFF }
+                                  widgets:
+                                    - label: { align: CENTER, text: "\U000F0425", text_font: font_icons_s }
+                                  on_click:
+                                    - script.execute: { id: send_mode, m: !lambda return (int) climate::CLIMATE_MODE_OFF; }
+                              - label: { text: "Off", text_font: inter_13, text_color: 0xAEB6C1 }
 
-                  # -- fan speed --
+                  # -- fan speed: a pill strip --
+                  - label:
+                      x: 444
+                      y: 196
+                      text: "FAN"
+                      styles: caption
                   - obj:
-                      styles: card
-                      x: 456
-                      y: 204
-                      width: 320
-                      height: 186
+                      x: 436
+                      y: 222
+                      width: 340
+                      height: 58
+                      radius: 29
+                      bg_color: 0x121418
+                      border_width: 0
+                      pad_all: 5
                       scrollable: false
                       layout:
                         type: GRID
                         grid_columns: [FR(1), FR(1), FR(1), FR(1)]
-                        grid_rows: [CONTENT, FR(1)]
-                        pad_row: 12
-                        pad_column: 10
+                        grid_rows: [FR(1)]
+                        pad_column: 5
                       widgets:
-                        - label:
-                            grid_cell_column_pos: 0
-                            grid_cell_row_pos: 0
-                            grid_cell_column_span: 4
-                            text: "FAN"
-                            styles: caption
                         - button:
                             id: btn_fan_auto
-                            styles: tile
-                            layout: *tile_layout
-                            checked: { bg_color: 0x5C6BC0 }
+                            styles: fan_pill
+                            checked: { bg_color: 0xF2F4F7, bg_opa: COVER, text_color: 0x08090B }
                             grid_cell_column_pos: 0
-                            grid_cell_row_pos: 1
+                            grid_cell_row_pos: 0
                             grid_cell_x_align: STRETCH
                             grid_cell_y_align: STRETCH
                             widgets:
-                              - label: { text: "\U000F171D", text_font: font_icons_l }
-                              - label: { text: "Auto", text_font: montserrat_16 }
+                              - label: { align: CENTER, text: "Auto" }
                             on_click:
-                              - lambda: id(last_local_ms) = millis();
-                              - climate.control: { id: fancoil, fan_mode: AUTO }
+                              - script.execute: { id: send_fan, f: !lambda return (int) climate::CLIMATE_FAN_AUTO; }
                         - button:
                             id: btn_fan_night
-                            styles: tile
-                            layout: *tile_layout
-                            checked: { bg_color: 0x5C6BC0 }
+                            styles: fan_pill
+                            checked: { bg_color: 0xF2F4F7, bg_opa: COVER, text_color: 0x08090B }
                             grid_cell_column_pos: 1
-                            grid_cell_row_pos: 1
+                            grid_cell_row_pos: 0
                             grid_cell_x_align: STRETCH
                             grid_cell_y_align: STRETCH
                             widgets:
-                              - label: { text: "\U000F0594", text_font: font_icons_l }
-                              - label: { text: "Night", text_font: montserrat_16 }
+                              - label: { align: CENTER, text: "Night" }
                             on_click:
-                              - lambda: id(last_local_ms) = millis();
-                              - climate.control: { id: fancoil, fan_mode: QUIET }
+                              - script.execute: { id: send_fan, f: !lambda return (int) climate::CLIMATE_FAN_QUIET; }
                         - button:
                             id: btn_fan_min
-                            styles: tile
-                            layout: *tile_layout
-                            checked: { bg_color: 0x5C6BC0 }
+                            styles: fan_pill
+                            checked: { bg_color: 0xF2F4F7, bg_opa: COVER, text_color: 0x08090B }
                             grid_cell_column_pos: 2
-                            grid_cell_row_pos: 1
+                            grid_cell_row_pos: 0
                             grid_cell_x_align: STRETCH
                             grid_cell_y_align: STRETCH
                             widgets:
-                              - label: { text: "\U000F1472", text_font: font_icons_l }
-                              - label: { text: "Min", text_font: montserrat_16 }
+                              - label: { align: CENTER, text: "Min" }
                             on_click:
-                              - lambda: id(last_local_ms) = millis();
-                              - climate.control: { id: fancoil, fan_mode: LOW }
+                              - script.execute: { id: send_fan, f: !lambda return (int) climate::CLIMATE_FAN_LOW; }
                         - button:
                             id: btn_fan_max
-                            styles: tile
-                            layout: *tile_layout
-                            checked: { bg_color: 0x5C6BC0 }
+                            styles: fan_pill
+                            checked: { bg_color: 0xF2F4F7, bg_opa: COVER, text_color: 0x08090B }
                             grid_cell_column_pos: 3
-                            grid_cell_row_pos: 1
+                            grid_cell_row_pos: 0
                             grid_cell_x_align: STRETCH
                             grid_cell_y_align: STRETCH
                             widgets:
-                              - label: { text: "\U000F1474", text_font: font_icons_l }
-                              - label: { text: "Max", text_font: montserrat_16 }
+                              - label: { align: CENTER, text: "Max" }
                             on_click:
-                              - lambda: id(last_local_ms) = millis();
-                              - climate.control: { id: fancoil, fan_mode: HIGH }
+                              - script.execute: { id: send_fan, f: !lambda return (int) climate::CLIMATE_FAN_HIGH; }
 
                   # page dots
                   - obj: { styles: dot_on, align: BOTTOM_MID, x: -8, y: -6 }
@@ -1131,7 +1236,7 @@ lvgl:
                         - label:
                             align: TOP_RIGHT
                             text: "room / setpoint"
-                            text_font: montserrat_14
+                            text_font: inter_14
                             text_color: 0x7D8794
                         - obj:
                             x: 0
@@ -1141,7 +1246,7 @@ lvgl:
                             bg_opa: TRANSP
                             border_width: 1
                             border_side: [TOP, BOTTOM]
-                            border_color: 0x2A323D
+                            border_color: 0x2A3038
                             pad_all: 0
                             radius: 0
                             scrollable: false
@@ -1165,7 +1270,7 @@ lvgl:
                                   x: 2
                                   y: 2
                                   text: ""
-                                  text_font: montserrat_12
+                                  text_font: inter_12
                                   text_color: 0x7D8794
                               - label:
                                   id: lbl_hist_lo
@@ -1173,13 +1278,13 @@ lvgl:
                                   x: 2
                                   y: -2
                                   text: ""
-                                  text_font: montserrat_12
+                                  text_font: inter_12
                                   text_color: 0x7D8794
                               - label:
                                   align: CENTER
                                   id: lbl_hist_empty
                                   text: ""
-                                  text_font: montserrat_14
+                                  text_font: inter_14
                                   text_color: 0x7D8794
 
                   # -- activity log --
@@ -1209,7 +1314,7 @@ lvgl:
                                   id: lbl_log
                                   width: 100%
                                   text: "Nothing yet"
-                                  text_font: montserrat_16
+                                  text_font: inter_16
                                   text_color: 0xC9D1DA
                                   text_line_space: 6
 

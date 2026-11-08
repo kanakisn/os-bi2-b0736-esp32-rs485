@@ -116,3 +116,51 @@ hides the shield 400 ms later, once the finger is up). The touchscreen's own
 
 Rule for any future screen here: **asleep means "looks asleep", not "is paused"** -
 shield the dimmed state as well as the dark one.
+
+## One command in flight per coil (2026-10-29)
+
+Reported: after a tap (Off, a setpoint) nothing changed until the coil answered through
+HA, so people tapped again or tapped something else, and commands piled up.
+
+Rule: **a tap answers at once, and that coil is locked until HA confirms.** In
+`panel_ui.h` (`// ---- commands in flight ----`):
+
+- `begin_mode` / `begin_fan` / `begin_setpoint` mark the command pending on the `Coil`
+  before the `homeassistant.action` goes out. Mode and fan refuse while busy, and also
+  when the coil is already in that state (HA would report no change, so it would only
+  end in a false "No response"). The setpoint is never refused for busy: -/+ are locked,
+  so an edit that reaches commit began before a mode tap and must still go.
+- `settle` (top of every `refresh_c<i>`, i.e. on every HA update) clears what HA now
+  confirms and logs `"<coil>: confirmed in N ms"` - the real round trip.
+- `expire` (a 1 s `interval:` in `basement-panel.yaml`) drops anything unconfirmed after
+  `PENDING_TIMEOUT_MS` (10 s) and shows **"No response"** in red for 6 s. The screen
+  always draws the coil's real state, so dropping the pending marks is the revert.
+- Drawing: the coil's other controls (mode, fan, -/+) are greyed out (`mode_btn`,
+  `fan_btn`, `lock_btn`; the tapped one stays at full strength), a small amber
+  **spinner** (`c<i>_spin`, `k<i>_spin`, `spin_detail`) replaces the status text, and a
+  setpoint being sent shows in grey. **Rejected (2026-11-08):** an amber outline on the
+  tapped button and the words "Sending..." - the user found the frame and the text
+  ugly; the spinner alone was asked for.
+
+Only that one coil is locked; lights and other coils stay usable. Every repaint path
+(row, card, detail page) runs from `refresh_c<i>` (bound as `Coil::refresh`), so a
+pending mark shows everywhere that coil appears.
+
+## Look: option C, "Rings" (2026-11-08)
+
+Chosen by the user from three mockups (A Calm Dark, B Daylight, C Rings; Claude design
+canvas "Fan Coil Screens Redesign"). Applied to both screens, this one and the loft.
+
+- Palette: page `0x08090B`, cards `0x121418`, buttons `0x1E232B`, pressed `0x2A3038`.
+  Mode colours unchanged (cool `0x2F9BFF`, heat `0xFF7043`, fan `0x26C6A6`, off
+  `0xE53935`).
+- Type: Inter for text (`inter_13`..`inter_28`, default glyph set GF_Latin_Kernel, so
+  "°" and "·" render - Montserrat's built-ins boxed them), Space Grotesk for numbers
+  (`font_ring_sp`, `font_ring_xl`, `font_row`, `font_clock`).
+- A setpoint is a **ring**: an LVGL `arc`, 270 deg, values in half degrees 32..56, display
+  only (`adjustable: false`, `clickable: false` - a drag would fight the tileview swipe),
+  set by -/+ at its foot. `panel::ring()` paints it: indicator in the mode colour while
+  on, grey `RING_TRACK_OFF` when off/offline; knob white when on.
+- Modes are round icon buttons (`mode_round` style), fan speed a pill strip
+  (`fan_pill`, checked = white pill with dark text). The basement cards carry fan speed
+  too (`set_fan_of`), so the detail page is optional for them.
