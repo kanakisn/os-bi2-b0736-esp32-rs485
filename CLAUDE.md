@@ -131,8 +131,10 @@ best remaining explanation. Do not provoke a fault on a live system to confirm i
 Reads `0xFFF1` (−15) on the master and first-floor units and `0xFFF6` (−10) on the
 guest unit — i.e. −1.5 °C and −1.0 °C as a **signed** ×0.1 °C value. It is the only
 register in the whole 105–128 block with the high bit set, so treat that block as
-signed until proven otherwise. Almost certainly the B0736's ambient-sensor
-calibration/correction parameter; confirm against the installer menu before writing.
+signed until proven otherwise. It **is** the B0736's ambient-sensor correction:
+`reg 0 = raw sensor + reg 117`. Confirmed 2026-11-09 by writing the guest unit from
+−1.0 to −5.0 °C — reg 0 dropped by exactly 4.0 °C at once (`.knowledge/gotchas.md`,
+"The B0736's own sensor does not measure the room"). EEPROM: write rarely, never in a loop.
 
 **The trap:** sampled once, all three units satisfied `ambient − reg117 = 265`
 exactly, which reads as a compelling live deviation term ("Td", the variable regs

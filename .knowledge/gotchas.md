@@ -94,6 +94,17 @@ by the unit's own cold output - it reads its supply air, not the room.
 3. **Any single-point comparison of probe vs reg 0 is meaningless** unless you also
    record what the unit was doing. Note the `Action:` and reg 9 state alongside.
 
+**Reg 117 IS the offset, and IS writable (confirmed 2026-11-09, guest unit).** Written
+-1.0 -> -5.0 degC (`osreg.py -n guest write 117 65486`, i.e. 0xFFCE = -50): reg 0 moved
+26.6 -> 22.6 instantly and the value read back. So `reg0 = raw sensor + reg117`, signed
+x0.1 degC. Done at the user's request as a stopgap while **heating** (setpoint 28.0,
+B0736 reading ~4 degC above the room by the user's thermometer); the BLE probe was
+silent that day (battery suspected), so there was no settled reference. Consequence 1
+above still holds in the other direction: when the coil goes idle, the sensor stops
+being warmed by the supply air and this -5.0 trim will make reg 0 read *low*, so the
+zone can overshoot. Revisit with a settled probe over a full heat/idle cycle; to undo,
+write 65526 (-1.0).
+
 **Do not conclude anything from a probe reading until it has settled.** The Xiaomi
 LYWSD03MMC has a measured thermal time constant of **14.2 min** (exponential fit,
 R^2 = 0.994), so it needs 45-70 minutes after being moved. An earlier reading taken
