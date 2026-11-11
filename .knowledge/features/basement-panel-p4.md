@@ -3,8 +3,8 @@
 **Status:** flashed and booting 2026-10-20 (WiFi up, touch responding). HA adoption,
 the fan-coil rows and the relay click are **not yet confirmed**.
 **Layout (2026-10-26):** header (title, clock) over a three-tile `tileview` - swipe
-between **lights** (two tall tiles side by side: HA `light.basement_basement_lights_lights`
-and relay 1 "Basement Hall lights"), **basement fan coils** (two big cards, Basement 1
+between **lights** (two tall tiles side by side: relay 1 "Basement Hall lights" on the
+left, HA `light.basement_basement_lights_lights` on the right - swapped 2026-11-11), **basement fan coils** (two big cards, Basement 1
 and Basement 2, with setpoint -/+ and the four modes right on the card) and **all fan
 coils** (seven rows: living room, master, guest, first floor, loft, basement 1,
 basement 2). Tapping a row, or a card's header, opens `detail_page`. After 10 min idle it returns to the lights

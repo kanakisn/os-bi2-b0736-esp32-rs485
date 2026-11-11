@@ -697,7 +697,8 @@ lvgl:
             scrollbar_mode: "OFF"
             tiles:
               # ================= tile 1: lights =================
-              # Two tall tiles side by side - the whole tile is the switch.
+              # Two tall tiles side by side - the whole tile is the switch. Hall lights
+              # (relay 1) on the left, the HA basement lights on the right.
               - id: tile_lights
                 row: 0
                 column: 0
@@ -710,7 +711,7 @@ lvgl:
                       styles: caption
                   - button:
                       id: btn_ha_lights
-                      x: 24
+                      x: 372
                       y: 44
                       width: 324
                       height: 540
@@ -748,7 +749,7 @@ lvgl:
                             text_font: inter_22
                   - button:
                       id: btn_light
-                      x: 372
+                      x: 24
                       y: 44
                       width: 324
                       height: 540
