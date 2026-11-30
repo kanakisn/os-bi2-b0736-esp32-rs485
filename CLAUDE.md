@@ -125,8 +125,9 @@ The fan stopped and restarted at once, and each time reg 9 b13 and reg 104 chang
 same 10 s sample. Reg 104 is the operating state (0 idle, 1 cooling, 2 heating). It changes
 together with reg 9, so it is a copy of the demand, not a fan signal. Reg 108 did not change
 (it read 4 throughout), so it isn't the fan either. The climate `action` derived from reg 9
-therefore already matches the fan. A coil that blows while it shows IDLE (the living room)
-needs that unit's own registers sampled; it runs `olimpia.yaml`, which has no read services yet.
+therefore already matches the fan. The living room unit was reported blowing while it showed
+IDLE, but the user later confirmed its status reads correctly, so that unit was not reflashed.
+Its build (2026-08-02) has the same action logic.
 
 #### Reg 113 and 247 — still unknown, but bounded
 
