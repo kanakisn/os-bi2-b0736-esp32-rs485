@@ -131,3 +131,20 @@ address 1 on both. HA entity: `climate.basement_fcu_2_fan_coil` (ESPHome default
 Bring-up checklist from the loft, in order: total silence with valid requests -> swap
 A/B; writes echoed but not kept -> reg 224 bit 2 (remote mode), write 0x80; fan blowing
 then stopping with a blinking water icon -> the delayed water interlock, not a fault.
+
+## Basement FCU 1 runs a build older than the "held fan is idle" fix (found 2026-11-30)
+
+Reported: Basement 1 showed **Heating** at room 23.1 °C, target 22. Reg 9 read `0x0800`:
+EV2 open, fan bit (b15) clear, no boiler bit, so the unit is idle. Its firmware was compiled
+2026-09-19. The fix that maps "valve open, fan held" to IDLE is commit 22d1555, from
+2026-10-08 (`components/olimpia_fancoil/olimpia_fancoil.cpp`, the "Fan held back" branch of
+the action chain). The old build reported EV2-open as HEATING, and `olimpia-s3-standalone.yaml`
+still has no `fan_running` sensor. Fix: add `fan_running` as in `olimpia-s3-standalone-2.yaml`
+and OTA it. Done 2026-11-30 15:37: afterwards it read IDLE, with Fan running = False and EV2 open. Check the build date over the API
+(`device_info().compilation_time`) before trusting a coil's action.
+
+Basement 2 at the same moment read `0x8800` (fan running, EV2 open, water 39 °C) at
+room 22.4, target 22. That is real heating: the coil overshoots the setpoint a little on its own sensor.
+
+Tool note: `tools/osreg.py` used to keep only `olimpia_b0736` log lines, so reads on the
+direct coils came back as "no REG lines". It now also accepts `olimpia_fancoil` lines.

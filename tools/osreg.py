@@ -47,7 +47,7 @@ async def run(host: str, service: str | None, data: dict, secs: float, quiet: bo
     seen: dict[int, int] = {}
 
     def on_log(msg) -> None:
-        if b"olimpia_b0736" not in msg.message:
+        if b"olimpia_b0736" not in msg.message and b"olimpia_fancoil" not in msg.message:
             return
         text = ANSI.sub("", msg.message.decode("utf-8", "replace")).rstrip()
         m = REG_LINE.search(msg.message)

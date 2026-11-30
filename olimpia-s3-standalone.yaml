@@ -143,5 +143,9 @@ climate:
       name: "Valve EV1"
     ev2:
       name: "Valve EV2"
+    # Reg 9 bit 15: clear while the coil holds its fan back, most often
+    # because the water is not ready (the blinking water icon).
+    fan_running:
+      name: "Fan running"
     online:
       name: "Fan coil link"

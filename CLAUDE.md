@@ -114,6 +114,20 @@ State-sensitive registers, from diffing a unit in standby against one cooling: 0
 (ambient), 9, 104 (0 idle → 1 running, tracks the chiller), 106, 107, 108, 201, 207
 (bit 7 mirrors the standby bit of 201) and 222 (a large per-unit counter).
 
+**106/107 are the thermostat's clock, hour and minute** (sampled every 10 s for an hour,
+2026-11-30: 107 ticks once a minute and wraps 59 -> 0 as 106 increments). They differ
+between units only because each B0736 clock is set differently (guest read 21:32 at
+11:00). They are not state, and not a fan indicator.
+
+**No separate fan register: on these units the fan follows the demand bit.** Tested on
+the guest unit on 2026-11-30 by dropping the setpoint below the room temperature and back.
+The fan stopped and restarted at once, and each time reg 9 b13 and reg 104 changed in the
+same 10 s sample. Reg 104 is the operating state (0 idle, 1 cooling, 2 heating). It changes
+together with reg 9, so it is a copy of the demand, not a fan signal. Reg 108 did not change
+(it read 4 throughout), so it isn't the fan either. The climate `action` derived from reg 9
+therefore already matches the fan. A coil that blows while it shows IDLE (the living room)
+needs that unit's own registers sampled; it runs `olimpia.yaml`, which has no read services yet.
+
 #### Reg 113 and 247 — still unknown, but bounded
 
 Both are implemented, both answer, both are polled by the B1130 on **every** cycle,
